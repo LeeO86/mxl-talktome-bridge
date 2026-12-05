@@ -48,6 +48,11 @@ The MXL and nmos-cpp pins are the same as in mxl-webrtc-monitor and mxl-srt-gate
   paused: the RTP keeps the NAT entry of the send transport open.
 - **Feed video frame rate.** The encoder runs at 25 fps; 59.94p and 60p sources give 29.97 and 30
   frames per second through it (bit rate control assumes 25).
+- **Volume.** The rules of TalkToMe's bridge client (bridge-client/src/app.js,
+  getManagedOutputAudioState and getManagedPanelOutputState) are taken over in `src/bridge/volume.*`:
+  conference/feed volume by the producer's appData, else the user volume; default 0.9; 0–1; the
+  panel's member levels, listen exclusions and stopped feeds. Kept from this repo: the soft limiter
+  instead of a hard cut at ±1.
 - **Web UI.** One embedded HTML page without a build step (the siblings use Vue); it only shows
   status and the editable settings.
 
@@ -56,4 +61,3 @@ The MXL and nmos-cpp pins are the same as in mxl-webrtc-monitor and mxl-srt-gate
 - Test 6 checks that TalkToMe receives the feed video RTP and that the bridge sends 25 fps; a
   check that a browser client decodes 720p25 is not automated.
 - Test 5 (netem) runs only in CI (it needs a root helper container with NET_ADMIN).
-- TalkToMe conference volumes are not applied to the return mix (user volumes are).

@@ -19,6 +19,10 @@ First release (SPECIFICATION.md 1.0 with the repo additions).
   an adaptive jitter buffer per talker (1st–99th percentile spread + one frame, 20–200 ms), Opus
   packet-loss concealment, drift by sample slips in quiet passages, mix with soft clip;
   mix-minus option `exclude_own_ports`.
+- Volume as TalkToMe's own bridge client applies it: the conference's (or feed's) volume for talk
+  through a conference, else the talker's user volume; default 0.9, range 0–1; volume and mute
+  commands with the new state in the result; the remote panel's member levels, listen exclusions
+  and stopped feeds; `via` and `gain` per talker in `/api/v1/status`.
 - Talk control: TalkToMe's trigger modes (always on, audio level, external) and
   `POST /api/v1/ports/{n}/talk` (on, off, latch); confirmed talk-on with rollback.
 - Feed video (MXL → TalkToMe): v210 to 1280×720, 25 fps, H.264 Constrained Baseline with NVENC or
