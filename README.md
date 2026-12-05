@@ -154,6 +154,9 @@ with 143.
 | `GET /api/v1/info` | Version and tested TalkToMe versions |
 | `GET /api/v1/status` | Bridge, ports (session, talk state, levels, who it hears, jitter buffers, feed video), channels, tally |
 | `GET /api/v1/nmos` | NMOS node, device, domain and resource ids |
+
+The NMOS node serves IS-04 v1.3 and IS-05 v1.2 only (the MXL transport needs IS-05 v1.2); the
+device advertises one `urn:x-nmos:control:sr-ctrl/v1.2` control.
 | `POST /api/v1/ports/{n}/talk` | Body `{"action":"on"\|"off"\|"latch"}`. `{n}` is a port id (`user-12`) or the channel number of the port's input. 404 unknown port, 409 feed port |
 | `GET /api/v1/settings` | The settings (`bridge.json` without secrets) |
 | `PUT /api/v1/settings` | Changes labels, `audio_channels`, `no_input`, `exclude_own_ports` and `tally` (keys left out stay as they are) |

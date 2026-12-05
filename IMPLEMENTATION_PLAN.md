@@ -30,7 +30,9 @@ The MXL and nmos-cpp pins are the same as in mxl-webrtc-monitor and mxl-srt-gate
   hash of the bridge id and the channel number. TalkToMe's admin shows them with the bridge's
   names (`MXL n video (MXL)`).
 - **IS-05 version.** The MXL transport is defined in the IS-05 v1.2 schemas of nmos-cpp; a v1.1
-  activation with MXL transport parameters fails schema validation. Clients must use v1.2.
+  activation with MXL transport parameters fails schema validation. The node therefore serves and
+  advertises only IS-04 v1.3 and IS-05 v1.2 (one `sr-ctrl/v1.2` control), so a controller that
+  picks the device's highest version cannot pick a failing one.
 - **Jitter buffer target.** The 1st to 99th percentile of the transit times over 10 s plus one
   frame (spec: "arrival spread plus one frame"), so one late packet right after a consumer is
   created does not raise the target for 10 s. More than 40 ms too deep, whole blocks of silence

@@ -229,6 +229,13 @@ void NmosNode::start()
             settings[U("service_name_prefix")] = web::json::value::string(U("mxl-talktome-bridge"));
             settings[U("logging_level")] = 20;
             settings[U("control_protocol_ws_port")] = -1;
+            // MXL senders and receivers need IS-04 v1.3 and IS-05 v1.2 (urn:x-nmos:transport:mxl exists
+            // only from IS-05 v1.2), so only those are served and advertised: a controller that picks
+            // the highest sr-ctrl version of the device cannot pick one that fails.
+            // VERIFIED: sony/nmos-cpp@fe30384 Development/nmos/connection_api.cpp:84-92 (mxl from v1.2),
+            // node_resources.cpp:48-66 (one sr-ctrl control per IS-05 version in is05_versions).
+            settings[U("is04_versions")] = web::json::value_of({web::json::value::string(U("v1.3"))});
+            settings[U("is05_versions")] = web::json::value_of({web::json::value::string(U("v1.2"))});
             settings[U("registration_request_max")] = 2;
             settings[U("registration_heartbeat_max")] = 2;
             settings[U("host_address")] = web::json::value::string(us(env.nmosHostAddress));
