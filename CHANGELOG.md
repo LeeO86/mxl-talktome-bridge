@@ -1,0 +1,42 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses semantic versioning.
+
+## [1.0.0] - 2026-12-05
+
+First release (SPECIFICATION.md 1.0 with the repo additions).
+
+### Added
+
+- TalkToMe bridge over TalkToMe's Bridge API (REST, server-sent events, plain RTP/Opus), tested
+  against TalkToMe 1.6.8, 1.6.9 and 1.6.10: announce with an inventory of virtual channels
+  (`mxl:<n>:in`, `mxl:<n>:out`, a video source each), per-bridge token kept in
+  `CONFIG_DIR/bridge-token`, config poll, status, one session per assigned port.
+- Talk path (MXL → TalkToMe): an NMOS IS-05 audio receiver per channel; Opus 20 ms (or 10 ms),
+  RTP timestamps from the MXL sample index, sent on the TAI clock.
+- Return (TalkToMe → MXL): an IS-04/IS-05 audio sender and MXL flow per channel, always written;
+  an adaptive jitter buffer per talker (1st–99th percentile spread + one frame, 20–200 ms), Opus
+  packet-loss concealment, drift by sample slips in quiet passages, mix with soft clip;
+  mix-minus option `exclude_own_ports`.
+- Volume as TalkToMe's own bridge client applies it: the conference's (or feed's) volume for talk
+  through a conference, else the talker's user volume; default 0.9, range 0–1; volume and mute
+  commands with the new state in the result; the remote panel's member levels, listen exclusions
+  and stopped feeds; `via` and `gain` per talker in `/api/v1/status`.
+- Talk control: TalkToMe's trigger modes (always on, audio level, external) and
+  `POST /api/v1/ports/{n}/talk` (on, off, latch); confirmed talk-on with rollback.
+- Feed video (MXL → TalkToMe): v210 to 1280×720, 25 fps, H.264 Constrained Baseline with NVENC or
+  OpenH264, RTP packetization-mode 1, keyframe on PLI, black slate at 1 fps without input.
+- Tally: TSL 5.0 (UDP and TCP) to TalkToMe's PGM/PRV user per production, with priority order,
+  PRV skipping the PGM user, resend after announce, retry of refused calls.
+- Robustness: re-announce with backoff, session re-creation, event stream with polling fallback
+  (`TALKTOME_EVENTS`, `TALKTOME_POLL_MS`), de-duplication, reconcile against the active producers.
+- HTTP proxy support (`HTTPS_PROXY`, `NO_PROXY`), `TALKTOME_CA_FILE`, `TALKTOME_TLS_VERIFY`.
+- Platform contract: standard environment, seeded NMOS ids, static registry with DNS-SD off,
+  `/livez`, `/readyz`, `/metrics`, export and import, exit codes 75/78/143, ordered shutdown.
+- Web UI (Vue 3, the same structure and look as the other MXL media functions): tabs Ports,
+  Channels, Tally, NMOS, Status and Settings, live over the WebSocket `/api/v1/events`.
+- Monitoring: process CPU, memory and thread metrics; a Grafana dashboard; a ServiceMonitor and a
+  Service in the Kubernetes example; a Docker Compose demo with TalkToMe, Prometheus and Grafana.
+- Kubernetes example, unit tests, lifecycle and TalkToMe acceptance tests, CI and a
+  release workflow (a `vX.Y.Z` tag publishes the image and creates the GitHub release).

@@ -1,0 +1,80 @@
+name: CI
+
+# Unit tests (in the image build), the platform lifecycle test and the TalkToMe acceptance tests
+# (SPECIFICATION.md §9) against the tested TalkToMe releases. Pins: keep in sync with
+# docker/Dockerfile and src/version.hpp (MXL, nmos-cpp, FFmpeg) and here (TalkToMe images).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build, unit tests and runtime image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          load: true
+          tags: mxl-talktome-bridge:ci
+          build-args: VCS_REF=${{ github.sha }}
+          cache-from: type=gha,scope=ttb
+          cache-to: type=gha,scope=ttb,mode=max
+      - name: Save the image
+        run: docker save mxl-talktome-bridge:ci | gzip -1 > image.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image
+          path: image.tar.gz
+          retention-days: 3
+
+  lifecycle:
+    needs: image
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: image
+      - run: gunzip -c image.tar.gz | docker load
+      - name: Start, ready, SIGTERM, deregistered, domain removed
+        run: tests/integration/lifecycle.sh mxl-talktome-bridge:ci
+
+  talktome:
+    needs: image
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The pinned version runs every test, netem included; the others check the Bridge API.
+          - talktome: "1.6.9"
+            image: ghcr.io/thepoison606/talktome:v1.6.9@sha256:8be0e0bf437179d01298d790fcc7ddbf53380c03122803e8310c360942d6b44f
+            netem: "1"
+          - talktome: "1.6.8"
+            image: ghcr.io/thepoison606/talktome:v1.6.8@sha256:79d4d47b502b4bbef68a61288fda1b7a6c3699639a88c7bb278396ab624d10d0
+            netem: "0"
+          - talktome: "1.6.10"
+            image: ghcr.io/thepoison606/talktome:v1.6.10@sha256:4cc104354803d535a8266e0c165759be6368e2d5f685829dff10b64a84542a37
+            netem: "0"
+    name: talktome (${{ matrix.talktome }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: image
+      - run: gunzip -c image.tar.gz | docker load
+      - name: Acceptance tests against TalkToMe ${{ matrix.talktome }}
+        env:
+          TTM_IMAGE: ${{ matrix.image }}
+          NETEM: ${{ matrix.netem }}
+        run: tests/integration/talktome.sh mxl-talktome-bridge:ci

@@ -1,0 +1,141 @@
+name: Container
+
+# Image publishing and releases (SPECIFICATION.md §11.4): main -> nightly-dev + git-<sha7>;
+# a vX.Y.Z tag -> X.Y.Z / X.Y / X + latest, then the GitHub release with the CHANGELOG section and
+# the image digest. Tags are never moved. The pins come from the build args in docker/Dockerfile.
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  schedule:
+    - cron: "37 3 * * *" # nightly rebuild of main: base-image security updates
+  workflow_dispatch:
+
+concurrency:
+  group: container-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      image: ${{ steps.image.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Image name (GHCR needs lower case)
+        id: image
+        run: echo "name=${REGISTRY}/${IMAGE_NAME,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Tag matches src/version.hpp and the CHANGELOG
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          grep -q "kVersion\[\] = \"${version}\"" src/version.hpp || { echo "::error file=src/version.hpp::kVersion is not ${version}"; exit 1; }
+          grep -q "^## \[${version}\]" CHANGELOG.md || { echo "::error file=CHANGELOG.md::no section '## [${version}]'"; exit 1; }
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Release tags are never moved
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if docker buildx imagetools inspect "${IMAGE}:${version}" >/dev/null 2>&1; then
+            echo "::error::${IMAGE}:${version} already exists; a release tag is never moved (tag a new version instead)"
+            exit 1
+          fi
+
+      - name: Compute image tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=raw,value=nightly-dev,enable=${{ !startsWith(github.ref, 'refs/tags/') }}
+            type=sha,prefix=git-,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          flavor: |
+            latest=${{ startsWith(github.ref, 'refs/tags/') }}
+          labels: |
+            org.opencontainers.image.title=mxl-talktome-bridge
+            org.opencontainers.image.description=MXL <-> TalkToMe intercom bridge (Bridge API, plain RTP/Opus, NMOS IS-04/IS-05, TSL tally)
+            org.opencontainers.image.licenses=MIT
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VCS_REF=${{ github.sha }}
+          provenance: true
+          sbom: true
+          cache-from: type=gha,scope=ttb
+          cache-to: type=gha,scope=ttb,mode=max
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-and-push
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Release notes from CHANGELOG.md
+        env:
+          IMAGE: ${{ needs.build-and-push.outputs.image }}
+          DIGEST: ${{ needs.build-and-push.outputs.digest }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error file=CHANGELOG.md::no section '## [$version]' in CHANGELOG.md"
+            exit 1
+          fi
+          {
+            echo
+            echo "## Image"
+            echo
+            echo '```'
+            echo "${IMAGE}:${version}"
+            echo "${IMAGE}@${DIGEST}"
+            echo '```'
+          } >> notes.md
+          echo "${IMAGE}@${DIGEST}" > image-digest.txt
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md "${flags[@]}" image-digest.txt deploy/mxl-talktome-bridge.yaml

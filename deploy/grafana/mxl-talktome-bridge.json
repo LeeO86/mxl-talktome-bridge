@@ -1,0 +1,768 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "type": "row",
+      "title": "Bridge",
+      "id": 1,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 4,
+        "x": 0,
+        "y": 1
+      },
+      "id": 2,
+      "title": "Announced",
+      "type": "stat",
+      "description": "1 while the bridge is announced to TalkToMe",
+      "targets": [
+        {
+          "expr": "mxl_talktome_bridge_announced",
+          "legendFormat": "announced",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background"
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 4,
+        "x": 4,
+        "y": 1
+      },
+      "id": 3,
+      "title": "TalkToMe newer than tested",
+      "type": "stat",
+      "description": "",
+      "targets": [
+        {
+          "expr": "mxl_talktome_bridge_talktome_untested",
+          "legendFormat": "untested",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background"
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 4,
+        "x": 8,
+        "y": 1
+      },
+      "id": 4,
+      "title": "Event mode",
+      "type": "stat",
+      "description": "1 = polling (the event stream fell back or TALKTOME_EVENTS=poll)",
+      "targets": [
+        {
+          "expr": "mxl_talktome_bridge_events_mode{mode=\"poll\"}",
+          "legendFormat": "poll",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background"
+      }
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 4,
+        "x": 12,
+        "y": 1
+      },
+      "id": 5,
+      "title": "Ports ready",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "sum(mxl_talktome_bridge_port_session_state)",
+          "legendFormat": "ready",
+          "refId": "A"
+        },
+        {
+          "expr": "count(mxl_talktome_bridge_port_session_state)",
+          "legendFormat": "assigned",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 1
+      },
+      "id": 6,
+      "title": "Sessions created again",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "sum by (reason) (increase(mxl_talktome_bridge_session_recreated_total[5m]))",
+          "legendFormat": "{{reason}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 8
+      },
+      "id": 7,
+      "title": "Event stream ends",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "increase(mxl_talktome_bridge_sse_disconnects_total[5m])",
+          "legendFormat": "per 5 min",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 8
+      },
+      "id": 8,
+      "title": "Announces",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "increase(mxl_talktome_bridge_announces_total[5m])",
+          "legendFormat": "announces",
+          "refId": "A"
+        },
+        {
+          "expr": "increase(mxl_talktome_bridge_announce_failures_total[5m])",
+          "legendFormat": "failures",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 8
+      },
+      "id": 9,
+      "title": "RTP receive ports in use",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "mxl_talktome_bridge_rtp_ports_in_use",
+          "legendFormat": "in use",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Ports",
+      "id": 10,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 15
+      },
+      "panels": []
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 16
+      },
+      "id": 11,
+      "title": "Talking",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "mxl_talktome_bridge_port_talk_state",
+          "legendFormat": "{{port}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 16
+      },
+      "id": 12,
+      "title": "Talkers heard",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "mxl_talktome_bridge_port_consumers",
+          "legendFormat": "{{port}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 16
+      },
+      "id": 13,
+      "title": "Jitter buffer",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "mxl_talktome_bridge_port_jitter_buffer_seconds",
+          "legendFormat": "{{port}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "pps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 23
+      },
+      "id": 14,
+      "title": "Lost RTP packets",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "rate(mxl_talktome_bridge_port_packets_lost_total[1m])",
+          "legendFormat": "{{port}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "fps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 23
+      },
+      "id": 15,
+      "title": "Concealed frames",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "rate(mxl_talktome_bridge_port_concealed_frames_total[1m])",
+          "legendFormat": "{{port}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "pps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 23
+      },
+      "id": 16,
+      "title": "RTP packets",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "sum by (port, direction) (rate(mxl_talktome_bridge_port_rtp_packets_total[1m]))",
+          "legendFormat": "{{port}} {{direction}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 30
+      },
+      "id": 17,
+      "title": "Encoder errors",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "increase(mxl_talktome_bridge_port_encoder_errors_total[5m])",
+          "legendFormat": "{{port}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "fps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 30
+      },
+      "id": 18,
+      "title": "Feed video frames",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "rate(mxl_talktome_bridge_feed_video_frames_total[1m])",
+          "legendFormat": "{{port}} {{kind}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "pps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 30
+      },
+      "id": 19,
+      "title": "Late packets",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "rate(mxl_talktome_bridge_port_packets_late_total[1m])",
+          "legendFormat": "{{port}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "MXL, tally, process",
+      "id": 20,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 37
+      },
+      "panels": []
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 38
+      },
+      "id": 21,
+      "title": "MXL blocks late",
+      "type": "timeseries",
+      "description": "in: talk input not read in time; out: return not written",
+      "targets": [
+        {
+          "expr": "rate(mxl_talktome_bridge_mxl_late_total[1m])",
+          "legendFormat": "ch {{channel}} {{direction}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 38
+      },
+      "id": 22,
+      "title": "Media ticks late",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "increase(mxl_talktome_bridge_media_ticks_late_total[5m])",
+          "legendFormat": "per 5 min",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 38
+      },
+      "id": 23,
+      "title": "Tally on air",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "mxl_talktome_bridge_tally_on_air == 1",
+          "legendFormat": "{{bus}} {{user}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 45
+      },
+      "id": 24,
+      "title": "Tally refused",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "increase(mxl_talktome_bridge_tally_refused_total[5m])",
+          "legendFormat": "{{reason}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 45
+      },
+      "id": 25,
+      "title": "CPU",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "rate(mxl_talktome_bridge_process_cpu_seconds_total[1m])",
+          "legendFormat": "cores",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 45
+      },
+      "id": 26,
+      "title": "Memory",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "mxl_talktome_bridge_process_resident_memory_bytes",
+          "legendFormat": "resident",
+          "refId": "A"
+        }
+      ]
+    }
+  ],
+  "schemaVersion": 39,
+  "tags": [
+    "mxl",
+    "talktome"
+  ],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timezone": "browser",
+  "title": "MXL TalkToMe Bridge",
+  "uid": "mxl-talktome-bridge",
+  "version": 1
+}

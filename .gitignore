@@ -1,2 +1,4 @@
 build/
 *.log
+web/node_modules/
+web/dist/

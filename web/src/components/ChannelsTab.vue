@@ -1,0 +1,87 @@
+<script setup>
+// The virtual channels: label, which channels of the IS-05 input flow feed TalkToMe, what happens
+// without input, the IS-05 connections, the return flow. Edits stay here until "Apply".
+import { computed, reactive, watch } from "vue";
+import Pill from "./Pill.vue";
+import IdCode from "./IdCode.vue";
+import Level from "./Level.vue";
+import { api, clone, num } from "../api.js";
+import { act, live, loadSettings } from "../store.js";
+
+function base() {
+  return (live.settings?.channels || []).map((c) => ({ number: c.number, label: c.label, audio_channels: c.audio_channels.join(","), no_input: c.no_input }));
+}
+// Starts from the loaded settings (the tab may open after they arrived).
+const draft = reactive({ channels: base() });
+const dirty = computed(() => JSON.stringify(draft.channels) !== JSON.stringify(base()));
+// The draft follows the loaded settings until it is edited (then it keeps the edit).
+let loaded = JSON.stringify(base());
+watch(
+  () => live.settings,
+  () => {
+    if (JSON.stringify(draft.channels) === loaded || !draft.channels.length) draft.channels = clone(base());
+    loaded = JSON.stringify(base());
+  },
+  { immediate: true },
+);
+const statusOf = (n) => live.status?.channels?.find((c) => c.number === n) || {};
+const portsOn = (n) => (live.status?.ports || []).filter((p) => p.input_channel === n || p.output_channel === n).map((p) => p.label);
+
+async function apply() {
+  const channels = draft.channels.map((c) => ({
+    number: c.number,
+    label: c.label,
+    audio_channels: String(c.audio_channels).split(",").map((v) => Number(v.trim())).filter(Boolean),
+    no_input: c.no_input,
+  }));
+  if (await act(() => api.put("/api/v1/settings", { channels }), "Channels saved.")) await loadSettings();
+}
+</script>
+
+<template>
+  <div class="panel">
+    <h3>
+      Channels <span class="spacer"></span>
+      <button class="btn small secondary" :disabled="!dirty" @click="draft.channels = clone(base())">Discard</button>
+      <button class="btn small" :disabled="!dirty" @click="apply">Apply</button>
+    </h3>
+    <table>
+      <thead>
+        <tr>
+          <th>#</th><th>Label</th><th title="1-based channels of the IS-05 input flow: one (mono) or two (a pair)">Input channels</th><th>Without MXL input</th>
+          <th>Talk input (IS-05)</th><th>Feed video (IS-05)</th><th>Return flow</th><th>Return</th><th class="num" title="blocks not read / not written in time">Late in / out</th><th>Ports</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="c in draft.channels" :key="c.number">
+          <td><strong>{{ c.number }}</strong></td>
+          <td><input v-model="c.label" :placeholder="`Channel ${c.number}`" /></td>
+          <td><input v-model="c.audio_channels" style="width: 70px" /></td>
+          <td>
+            <select v-model="c.no_input">
+              <option value="silence">send silence</option>
+              <option value="pause">pause the producer</option>
+            </select>
+          </td>
+          <td class="nowrap">
+            <template v-if="statusOf(c.number).audio_flow_id">
+              <IdCode :id="statusOf(c.number).audio_flow_id" />
+              <Pill :text="statusOf(c.number).input_open ? 'open' : 'not found'" :kind="statusOf(c.number).input_open ? 'ok' : 'warn'" />
+            </template>
+            <span v-else class="muted">not connected</span>
+          </td>
+          <td><IdCode :id="statusOf(c.number).video_flow_id || null" /></td>
+          <td><IdCode :id="statusOf(c.number).return_flow_id" /></td>
+          <td><Level :value="statusOf(c.number).return_db ?? -120" label="return" /></td>
+          <td class="num">{{ num(statusOf(c.number).late_in) }} / {{ num(statusOf(c.number).late_out) }}</td>
+          <td class="small">{{ portsOn(c.number).join(", ") || "–" }}</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="note">
+      In TalkToMe each channel is the input device <code>MXL n (MXL to TalkToMe)</code>, the output device <code>MXL n (TalkToMe to MXL)</code> and
+      the video source <code>MXL n video (MXL)</code>. On the MXL side connect the channel's receivers with IS-05 (NMOS tab); the return flow
+      is always written (silence when nobody talks). "Pause the producer": while the input flow is missing the port does not talk.
+    </p>
+  </div>
+</template>

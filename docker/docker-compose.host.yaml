@@ -1,0 +1,29 @@
+# The bridge against the host's MXL root (/Volumes/mxl), a facility registry and a TalkToMe
+# server. Replace the <…> values; the API key comes from a file (a secret).
+
+services:
+  bridge:
+    image: ghcr.io/leeo86/mxl-talktome-bridge:1.0.0
+    network_mode: host
+    user: "1000:1000"
+    restart: unless-stopped
+    stop_grace_period: 20s # more than SHUTDOWN_TIMEOUT_S
+    environment:
+      NMOS_HOST_ADDRESS: <host IP>
+      NMOS_SEED: <production>-talktome
+      NMOS_LABEL: TalkToMe bridge
+      NMOS_REGISTRY_ADDRESS: <registry IP>
+      NMOS_REGISTRY_PORT: <registration port>
+      NMOS_QUERY_ADDRESS: <registry IP>
+      NMOS_QUERY_PORT: <query port>
+      NMOS_DNS_SD: "false"
+      MXL_DOMAIN_SCAN_PATH: /Volumes/mxl
+      MXL_CLEANUP_ON_EXIT: "true"
+      TSL_ENABLE: "true"
+      TALKTOME_URL: https://<talktome host>
+      TALKTOME_API_KEY_FILE: /run/secrets/talktome-api-key
+      CHANNELS: "4"
+    volumes:
+      - /Volumes/mxl:/Volumes/mxl
+      - ./config:/config # owned by uid 1000
+      - ./talktome-api-key:/run/secrets/talktome-api-key:ro

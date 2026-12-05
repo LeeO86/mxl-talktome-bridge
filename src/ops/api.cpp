@@ -1,0 +1,270 @@
+#include "ops/api.hpp"
+
+#include "bridge/bridge.hpp"
+#include "config/store.hpp"
+#include "nmos/node.hpp"
+#include "util/jsonutil.hpp"
+#include "util/logging.hpp"
+#include "version.hpp"
+
+namespace ttb
+{
+namespace
+{
+HttpResponse jsonResponse(int status, std::string body)
+{
+    HttpResponse r;
+    r.status = status;
+    r.body = std::move(body);
+    return r;
+}
+
+HttpResponse error(int status, std::string const& message)
+{
+    picojson::object o;
+    o["error"] = picojson::value(message);
+    return jsonResponse(status, picojson::value(o).serialize());
+}
+
+HttpResponse text(int status, std::string body, std::string type = "text/plain; charset=utf-8")
+{
+    HttpResponse r;
+    r.status = status;
+    r.contentType = std::move(type);
+    r.body = std::move(body);
+    return r;
+}
+
+picojson::value settingsValue(BridgeSettings const& s)
+{
+    std::string err;
+    auto v = json::parse(settingsJson(s), &err);
+    // The bridge id is identity, not a setting: shown, never imported over another instance's.
+    return v;
+}
+} // namespace
+
+bool applySettingsDocument(SettingsStore& store, std::string const& body, int channels, std::string* error)
+{
+    std::string err;
+    auto const root = json::parse(body, &err);
+    if (!err.empty() || !json::isObject(root))
+    {
+        *error = "body is not a JSON object";
+        return false;
+    }
+    // Validate by parsing into a fresh settings object (same rules as bridge.json).
+    ConfigError cerr;
+    auto const parsed = parseSettings(body, channels, cerr);
+    if (!cerr.empty())
+    {
+        *error = cerr.text();
+        return false;
+    }
+    bool const hasChannels = json::has(root, "channels");
+    bool const hasTally = json::has(root, "tally");
+    bool const hasExclude = json::has(root, "exclude_own_ports");
+    return store.update(
+        [&](BridgeSettings& s) {
+            if (hasExclude)
+            {
+                s.excludeOwnPorts = parsed.excludeOwnPorts;
+            }
+            if (hasChannels)
+            {
+                for (auto const& in : parsed.channels)
+                {
+                    for (auto& c : s.channels)
+                    {
+                        if (c.number == in.number)
+                        {
+                            // Labels and audio options; the IS-05 state comes from NMOS, not from here.
+                            c.label = in.label;
+                            c.audioChannels = in.audioChannels;
+                            c.noInput = in.noInput;
+                        }
+                    }
+                }
+            }
+            if (hasTally)
+            {
+                s.tallyProductionId = parsed.tallyProductionId;
+                s.tally = parsed.tally;
+            }
+        },
+        error);
+}
+
+Api::Api(EnvConfig const& env, std::string environmentJson, Bridge& bridge, NmosNode& nmos, SettingsStore& store, std::function<bool()> mxlReady)
+    : env_(env), environment_(std::move(environmentJson)), bridge_(bridge), nmos_(nmos), store_(store), mxlReady_(std::move(mxlReady))
+{
+}
+
+HttpResponse Api::handle(HttpRequest const& r)
+{
+    auto const& path = r.path;
+    if (path == "/livez")
+    {
+        return text(200, "ok\n");
+    }
+    if (path == "/readyz")
+    {
+        // Ready: announced, every assigned port has a session, the node is registered (§11.4).
+        bool const announced = bridge_.announced();
+        bool const ports = bridge_.portsReady();
+        bool const registered = nmos_.registered();
+        bool const mxl = mxlReady_();
+        picojson::object o;
+        o["announced"] = picojson::value(announced);
+        o["ports_ready"] = picojson::value(ports);
+        o["nmos_registered"] = picojson::value(registered);
+        o["mxl"] = picojson::value(mxl);
+        bool const ready = announced && ports && registered && mxl;
+        return jsonResponse(ready ? 200 : 503, picojson::value(o).serialize());
+    }
+    if (path == "/metrics")
+    {
+        auto body = bridge_.metricsText();
+        body += "# TYPE mxl_talktome_bridge_build_info gauge\nmxl_talktome_bridge_build_info{version=\"" + std::string(kVersion) + "\"} 1\n";
+        return text(200, body, "text/plain; version=0.0.4; charset=utf-8");
+    }
+    if (path == "/" || path == "/index.html")
+    {
+        if (index_.empty())
+        {
+            return text(200, "mxl-talktome-bridge: built without the web UI. The API is under /api/v1/.\n");
+        }
+        return text(200, index_, "text/html; charset=utf-8");
+    }
+    if (path == "/api/v1/info" && r.method == "GET")
+    {
+        picojson::object o;
+        o["name"] = picojson::value(std::string("mxl-talktome-bridge"));
+        o["version"] = picojson::value(std::string(kVersion));
+        o["tested_talktome"] = picojson::value(std::string("1.6.8-") + kTestedTalkToMe);
+        o["mxl"] = picojson::value(std::string(kMxlRef).substr(0, 7));
+        o["nmos_cpp"] = picojson::value(std::string(kNmosCppRef).substr(0, 7));
+        o["label"] = picojson::value(env_.nmosLabel.empty() ? env_.bridgeName : env_.nmosLabel);
+        o["channels"] = picojson::value(static_cast<double>(env_.channels));
+        o["tsl_enabled"] = picojson::value(env_.tslEnable);
+        o["api_key_from_env"] = picojson::value(!env_.talktomeApiKey.empty());
+        return jsonResponse(200, picojson::value(o).serialize());
+    }
+    if (path == "/api/v1/environment" && r.method == "GET")
+    {
+        return jsonResponse(200, environment_);
+    }
+    if (path == "/api/v1/status" && r.method == "GET")
+    {
+        return jsonResponse(200, bridge_.statusJson());
+    }
+    if (path == "/api/v1/nmos" && r.method == "GET")
+    {
+        return jsonResponse(200, nmos_.summaryJson());
+    }
+    if (path.rfind("/api/v1/ports/", 0) == 0 && path.size() > 19 && path.compare(path.size() - 5, 5, "/talk") == 0 && r.method == "POST")
+    {
+        auto const key = path.substr(14, path.size() - 14 - 5);
+        std::string err;
+        auto const body = json::parse(r.body.empty() ? "{}" : r.body, &err);
+        auto const action = json::fieldString(body, "action");
+        RestTalk talk = RestTalk::Off;
+        if (action == "on")
+        {
+            talk = RestTalk::On;
+        }
+        else if (action == "latch")
+        {
+            talk = RestTalk::Latched;
+        }
+        else if (action != "off")
+        {
+            return error(400, "action must be on, off or latch");
+        }
+        int const status = bridge_.talk(key, talk);
+        if (status == 404)
+        {
+            return error(404, "no TalkToMe port " + key);
+        }
+        if (status == 409)
+        {
+            return error(409, "port " + key + " is a feed port (always talking)");
+        }
+        log::info("rest_talk", {{"port", key}, {"action", action}});
+        return jsonResponse(200, "{\"ok\":true}");
+    }
+    if (path == "/api/v1/settings")
+    {
+        return settings(r);
+    }
+    if (path == "/api/v1/config/export" && r.method == "GET")
+    {
+        picojson::object o;
+        o["kind"] = picojson::value(std::string("mxl-talktome-bridge"));
+        o["version"] = picojson::value(std::string(kVersion));
+        o["secrets_included"] = picojson::value(false);
+        o["settings"] = settingsValue(store_.get());
+        return jsonResponse(200, picojson::value(o).serialize(true));
+    }
+    if (path == "/api/v1/config/import" && r.method == "POST")
+    {
+        return importConfig(r);
+    }
+    if (path == "/api/v1/talktome/api-key" && (r.method == "PUT" || r.method == "POST"))
+    {
+        // Write-only (§6): never returned by any route.
+        if (!env_.talktomeApiKey.empty())
+        {
+            return error(409, "the API key comes from TALKTOME_API_KEY or TALKTOME_API_KEY_FILE");
+        }
+        std::string err;
+        auto const body = json::parse(r.body, &err);
+        auto const key = json::fieldString(body, "api_key");
+        if (!store_.setStoredApiKey(key))
+        {
+            return error(500, "cannot store the API key in CONFIG_DIR");
+        }
+        bridge_.setApiKey(key);
+        log::info("talktome_api_key_set", {{"set", key.empty() ? "false" : "true"}});
+        return jsonResponse(200, "{\"ok\":true}");
+    }
+    return error(404, "not found");
+}
+
+HttpResponse Api::settings(HttpRequest const& r)
+{
+    if (r.method == "GET")
+    {
+        return jsonResponse(200, settingsValue(store_.get()).serialize());
+    }
+    if (r.method != "PUT" && r.method != "PATCH")
+    {
+        return error(405, "use GET or PUT");
+    }
+    std::string err;
+    if (!applySettingsDocument(store_, r.body, env_.channels, &err))
+    {
+        return error(400, err);
+    }
+    bridge_.settingsChanged();
+    return jsonResponse(200, settingsValue(store_.get()).serialize());
+}
+
+HttpResponse Api::importConfig(HttpRequest const& r)
+{
+    std::string err;
+    auto const root = json::parse(r.body, &err);
+    auto const settings = json::field(root, "settings");
+    if (!err.empty() || !settings || !json::isObject(*settings))
+    {
+        return error(400, "expected an export document with a settings object");
+    }
+    if (!applySettingsDocument(store_, settings->serialize(), env_.channels, &err))
+    {
+        return error(400, err);
+    }
+    bridge_.settingsChanged();
+    log::info("config_imported");
+    return jsonResponse(200, "{\"ok\":true}");
+}
+} // namespace ttb

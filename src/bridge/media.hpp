@@ -1,0 +1,199 @@
+#pragma once
+
+#include "audio/dsp.hpp"
+#include "audio/jitter.hpp"
+#include "audio/opus.hpp"
+#include "config/config.hpp"
+#include "rtp/rtp.hpp"
+#include "ttm/api.hpp"
+
+#include <atomic>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace ttb
+{
+class MxlDomain;
+
+// One consumed producer: its local UDP port, its jitter buffer, and where the server sends from.
+struct ConsumerMedia
+{
+    ConsumerMedia() = default;
+    ConsumerMedia(ConsumerMedia const&) = delete;
+    ConsumerMedia& operator=(ConsumerMedia const&) = delete;
+    // Gives the local port back to the pool.
+    ~ConsumerMedia()
+    {
+        socket.close();
+        if (pool != nullptr && localPort > 0)
+        {
+            pool->release(localPort);
+        }
+    }
+    PortPool* pool = nullptr;
+    std::string consumerId;
+    std::string producerId;
+    int speakerUserId = 0;
+    std::string speakerName;
+    // The target the talker reaches this port through ("conference 3", "user 12"): its volume applies.
+    std::string via;
+    // The producer belongs to another port of this bridge (F6 option).
+    bool ownBridgePort = false;
+    float gain = 1.0F;
+    UdpSocket socket;
+    int localPort = 0;
+    std::string serverIp;
+    int serverPort = 0;
+    std::uint32_t localSsrc = 0;
+    std::int64_t lastKeepaliveMs = 0;
+    JitterBuffer jitter;
+};
+
+// What the port's control thread tells the media engine (copied once per tick).
+struct PortControl
+{
+    bool feed = false;
+    int inChannel = 0;  // 1-based virtual channel of the input device, 0 = none
+    int inLeft = 1;     // which side of the channel's stereo pair goes left/right (1 or 2)
+    int inRight = 2;
+    int outChannel = 0; // 1-based virtual channel of the output device, 0 = none
+    int outLeft = 1;
+    int outRight = 2;
+    bool sendReady = false;
+    SendTransport send;
+    // The talk path carries the input (true) or silence (false). Feeds are always open.
+    bool open = false;
+    double inGainDb = 0;
+    bool inMuted = false;
+    double outGainDb = 0;
+    bool outMuted = false;
+    int toneHz = 0;
+};
+
+// Counters and levels of one port, written by the engine, read by the API and the port thread.
+struct PortMediaStats
+{
+    std::atomic<double> inputDb{-120};
+    std::atomic<double> inputPeakDb{-120};
+    std::atomic<double> outputDb{-120};
+    std::atomic<double> outputPeakDb{-120};
+    std::atomic<bool> inputMissing{true};
+    std::atomic<std::uint64_t> rtpSent{0};
+    std::atomic<std::uint64_t> rtpReceived{0};
+    std::atomic<std::uint64_t> encoderErrors{0};
+};
+
+struct ConsumerSnapshot
+{
+    std::string consumerId;
+    std::string speakerName;
+    int speakerUserId = 0;
+    std::string via;
+    bool own = false;
+    int localPort = 0;
+    float gain = 1.0F;
+    JitterStats jitter;
+};
+
+// The media side of one TalkToMe port. The control thread sets `control` and adds or removes
+// consumers; the engine thread does all audio work.
+class MediaPort
+{
+public:
+    explicit MediaPort(std::string id, int frameMs, int bitrate);
+
+    void setControl(PortControl const& control);
+    [[nodiscard]] PortControl control() const;
+    void addConsumer(std::unique_ptr<ConsumerMedia> consumer);
+    void removeConsumer(std::string const& consumerId);
+    void removeAllConsumers();
+    void setConsumerGain(std::string const& producerId, float gain);
+    [[nodiscard]] std::vector<ConsumerSnapshot> consumers() const;
+    [[nodiscard]] std::string const& id() const { return id_; }
+    PortMediaStats stats;
+
+private:
+    friend class MediaEngine;
+    std::string id_;
+    mutable std::mutex mu_;
+    PortControl control_;
+    std::vector<std::unique_ptr<ConsumerMedia>> adds_;
+    std::vector<std::string> removes_;
+    bool removeAll_ = false;
+    std::map<std::string, float> gains_;
+    std::vector<ConsumerSnapshot> snapshot_;
+
+    // Engine thread only.
+    OpusEncoder encoder_;
+    UdpSocket sendSocket_;
+    std::uint16_t sequence_ = 0;
+    std::vector<float> fifo_;      // talk audio waiting for a full Opus frame
+    std::uint64_t fifoEnd_ = 0;    // MXL sample index just after the last sample in fifo_
+    std::map<std::string, std::unique_ptr<ConsumerMedia>> live_;
+    ToneGenerator tone_;
+};
+
+struct ChannelStats
+{
+    std::atomic<std::uint64_t> lateIn{0};    // talk input blocks not available in time
+    std::atomic<std::uint64_t> lateOut{0};   // return blocks not written
+    std::atomic<std::uint64_t> blocksOut{0};
+    std::atomic<bool> inputOpen{false};
+    std::atomic<double> returnDb{-120};
+};
+
+// The 10 ms TAI tick (SPECIFICATION.md §5): reads every channel's talk input from MXL, encodes and
+// sends each port's talk path, receives and mixes each port's consumers, and writes every
+// channel's return flow (always: silence when nobody talks).
+class MediaEngine
+{
+public:
+    struct ChannelFlows
+    {
+        int number = 0;
+        std::string label;
+        std::string returnFlowId;
+        std::vector<int> audioChannels{1, 2};
+        std::string audioDomainId;
+        std::string audioFlowId;
+    };
+
+    MediaEngine(EnvConfig const& env, MxlDomain* output, bool excludeOwnPorts);
+    ~MediaEngine();
+
+    void start();
+    void stop();
+    std::shared_ptr<MediaPort> addPort(std::string const& id);
+    void removePort(std::string const& id);
+    void setChannels(std::vector<ChannelFlows> const& channels);
+    void setExcludeOwnPorts(bool exclude);
+    [[nodiscard]] ChannelStats const* channelStats(int number) const;
+    [[nodiscard]] std::uint64_t ticks() const { return ticks_.load(); }
+    [[nodiscard]] std::uint64_t lateTicks() const { return lateTicks_.load(); }
+
+private:
+    struct Channel;
+    void run();
+    void tick(std::uint64_t endIndex);
+    void openInputs();
+
+    EnvConfig env_;
+    MxlDomain* output_;
+    std::atomic<bool> excludeOwn_;
+    std::atomic<bool> running_{false};
+    std::thread thread_;
+    mutable std::mutex mu_;
+    std::map<std::string, std::shared_ptr<MediaPort>> ports_;
+    std::vector<ChannelFlows> pendingChannels_;
+    bool channelsChanged_ = false;
+    std::vector<std::unique_ptr<Channel>> channels_;
+    std::map<std::string, std::unique_ptr<MxlDomain>> inputDomains_;
+    std::atomic<std::uint64_t> ticks_{0};
+    std::atomic<std::uint64_t> lateTicks_{0};
+    std::int64_t lastOpenMs_ = 0;
+};
+} // namespace ttb

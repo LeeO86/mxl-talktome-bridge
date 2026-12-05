@@ -1,0 +1,21 @@
+# Third-party notices
+
+## Linked libraries
+
+| Component | Licence | Use |
+| --- | --- | --- |
+| MXL (dmf-mxl/mxl) | Apache-2.0 | Shared-memory media flows |
+| nmos-cpp (sony/nmos-cpp) | Apache-2.0 | NMOS IS-04/IS-05 node |
+| libopus | BSD-3-Clause | Opus encode and decode |
+| libcurl | curl (MIT-style) | HTTP client for TalkToMe's Bridge API |
+| picojson (third_party/picojson) | BSD-2-Clause | JSON |
+| doctest (third_party/doctest) | MIT | Unit tests |
+
+## Design references
+
+- **TalkToMe** (`thepoison606/talktome`, Apache-2.0): the Bridge API, its payloads and its
+  behaviour were taken from the server code. No TalkToMe code is copied into this repository.
+- **baresipui** (`andyweiss/baresipui`, BSD-3-Clause): its TalkToMe bridge is the model for this
+  bridge's robustness (re-announce, session re-creation, event-stream reconnect with polling
+  fallback and reconcile, confirmed talk-on with rollback, comedia probes). Design only; no code is
+  copied.
