@@ -193,10 +193,36 @@ fi
 # Test 6: feed video. A feed "pgm" on this bridge with channel 1's video source; MXL 1080p50 into
 # channel 1's video receiver; the bridge sends 25 fps H.264 and TalkToMe receives the RTP.
 # (Decoding 720p25 in a browser client is not part of this script.)
+# The settings arrive one by one, as an admin sets them: first no input, then the input (the bridge
+# replaces the port; its audio RTP must flow), then the video source during the session.
 FEED=$(ttm POST /feeds '{"name":"pgm","password":"pgm-feed-pw-1"}' | json 'd["id"]')
 ttm PUT "/admin/feeds/$FEED/feed-video" '{"allowFeedVideo":true}' >/dev/null
 VSRC=$($CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/status" | json '[c["video_source_id"] for c in d["channels"] if c["number"]==1][0]')
-ttm PUT "/feeds/$FEED/bridge-endpoint" "{\"enabled\":true,\"bridgeDevice\":\"$BRIDGE_ID\",\"inputDevice\":\"mxl:1:in\",\"inputLeftChannel\":1,\"inputRightChannel\":2,\"videoSource\":\"$VSRC\"}" >/dev/null
+feed_endpoint() { # feed_endpoint INPUT_DEVICE VIDEO_SOURCE
+  ttm PUT "/feeds/$FEED/bridge-endpoint" "{\"enabled\":true,\"bridgeDevice\":\"$BRIDGE_ID\",\"inputDevice\":\"$1\",\"inputLeftChannel\":1,\"inputRightChannel\":2,\"videoSource\":\"$2\"}" >/dev/null
+}
+feed_port() { # feed_port FIELD: a field of the feed port in /api/v1/status ("" while there is none)
+  $CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/status" | json '([p.get("'"$1"'") for p in d["ports"] if p["kind"]=="feed"] or [""])[0]'
+}
+wait_feed_ready() {
+  for _ in $(seq 40); do
+    [ "$(feed_port state)" = ready ] && return 0
+    sleep 0.5
+  done
+  fail "test 6: feed port not ready"
+}
+feed_endpoint bridge:none ""
+wait_feed_ready
+feed_endpoint mxl:1:in ""
+sleep 3 # the bridge reads its config every 2 s
+wait_feed_ready
+SENT1=$(feed_port rtp_sent)
+sleep 2
+SENT2=$(feed_port rtp_sent)
+log "test 6 (port replaced): feed audio rtp_sent $SENT1 -> $SENT2"
+python3 -I -c "import sys; a,b=map(float,sys.argv[1:]); sys.exit(0 if b-a >= 50 else 1)" "$SENT1" "$SENT2" \
+  || fail "test 6: feed sends no audio RTP after its input changed"
+feed_endpoint mxl:1:in "$VSRC"
 VID_FLOW=bbbbbbbb-cccc-4ddd-8eee-ffffffffffff
 docker exec -d "$BRIDGE" ttb-flow-tool write-video "/Volumes/mxl/$SRC_DOMAIN" "$VID_FLOW" 600
 sleep 1

@@ -168,7 +168,9 @@ public:
     void start();
     void stop();
     std::shared_ptr<MediaPort> addPort(std::string const& id);
-    void removePort(std::string const& id);
+    // Removes the port only while `port` is still the one registered under `id`: a port that is
+    // replaced (new input device) is destroyed after its successor registered under the same id.
+    void removePort(std::string const& id, std::shared_ptr<MediaPort> const& port);
     void setChannels(std::vector<ChannelFlows> const& channels);
     void setExcludeOwnPorts(bool exclude);
     [[nodiscard]] ChannelStats const* channelStats(int number) const;

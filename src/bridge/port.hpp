@@ -122,6 +122,7 @@ private:
     void reconcile();
     void evaluateTalk();
     void evaluateFeedPause();
+    void restartVideo(std::string const& session);
     // Re-applies every consumer's gain from volume_ (after a volume or panel change). mu_ held.
     void applyGainsLocked();
     // TalkToMe's remote panel report for a command result. mu_ held.
@@ -177,6 +178,7 @@ private:
     std::unique_ptr<FeedVideo> video_;
     int videoChannel_ = 0;
     bool videoActive_ = false;
+    bool videoDirty_ = false; // video source or "Allow Feed-Video" changed during the session
     void startVideo(std::string const& session, TtmPort const& config);
 };
 } // namespace ttb

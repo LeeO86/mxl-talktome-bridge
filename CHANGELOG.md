@@ -3,6 +3,16 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- A port whose input or output device changed in TalkToMe (for example a feed from "None" to
+  `MXL 1`) sent no audio: the old port, when removed, also removed the new port from the media
+  engine. Now the engine removes only the port that is still registered under that id.
+- A feed's video source or "Allow Feed-Video" changed during a session was ignored until the next
+  session. Now the bridge stops the video and starts it again with the new settings.
+
 ## [1.0.0] - 2026-12-05
 
 First release (SPECIFICATION.md 1.0 with the repo additions).
