@@ -152,7 +152,7 @@ with 143.
 | `GET /metrics` | Prometheus metrics |
 | `GET /` | Web UI |
 | `GET /api/v1/info` | Version and tested TalkToMe versions |
-| `GET /api/v1/status` | Bridge, ports (session, talk state, levels, who it hears, jitter buffers, feed video), channels, tally |
+| `GET /api/v1/status` | Bridge, ports (session, talk state, levels, who it hears with `via` and `gain`, jitter buffers, feed video), channels, tally |
 | `GET /api/v1/nmos` | NMOS node, device, domain and resource ids |
 
 The NMOS node serves IS-04 v1.3 and IS-05 v1.2 only (the MXL transport needs IS-05 v1.2); the
@@ -247,9 +247,23 @@ Lab results (TalkToMe 1.6.9, one host):
 | Return while TalkToMe restarts | written without a gap (silence) |
 | Feed video, 1080p50 in | 25 fps; `h264_nvenc` on an NVIDIA A16, `libopenh264` without GPU; TalkToMe receives the video RTP |
 
+## Volume
+
+The return mix applies TalkToMe's volumes the same way TalkToMe's own bridge client does:
+
+- A talker who reaches the port **through a conference** (or a feed) gets that conference's (or
+  feed's) volume; a talker who talks to the port's user directly gets the volume of that talker's
+  user. `/api/v1/status` shows this per talker as `via` (`conference 3`, `user 12`) and `gain`.
+- Without a stored volume the gain is 0.9; volumes stay within 0–1. TalkToMe's volume-up,
+  volume-down (step 0.01–1, default 0.1) and mute commands (companion API, Stream Deck) change them
+  at once, and the command result carries the new volume and mute.
+- From the bridge user's remote panel settings: a conference member's level (0–1) scales that
+  member, a member on the listen exclusion list is muted, and a stopped feed is muted.
+- Then the port's output gain and mute (TalkToMe admin, −40 … +40 dB) and a soft limiter (TalkToMe's
+  client cuts hard at ±1).
+
 ## Limitations
 
-- Per-target volumes from TalkToMe are applied for user targets (per talker); conference volumes
-  are not applied.
-- TalkToMe's remote panel commands other than talk are answered as unsupported.
+- TalkToMe's remote panel cannot change devices or productions of a bridge port (answered as not
+  available, as TalkToMe's own bridge client does).
 - One mixed return per port; no per-talker flows.

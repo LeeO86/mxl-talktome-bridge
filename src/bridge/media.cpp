@@ -491,7 +491,8 @@ void MediaEngine::tick(std::uint64_t endIndex)
             std::vector<ConsumerSnapshot> snap;
             for (auto const& [id, consumer] : port->live_)
             {
-                snap.push_back({consumer->consumerId, consumer->speakerName, consumer->speakerUserId, consumer->ownBridgePort, consumer->localPort, consumer->jitter.stats()});
+                snap.push_back({consumer->consumerId, consumer->speakerName, consumer->speakerUserId, consumer->via, consumer->ownBridgePort, consumer->localPort, consumer->gain,
+                    consumer->jitter.stats()});
             }
             std::lock_guard const lock(port->mu_);
             port->snapshot_ = std::move(snap);

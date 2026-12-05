@@ -56,7 +56,7 @@ function render(s){
   if(s.ports.length){
     $('ports').innerHTML=`<table><tr><th>Port</th><th>State</th><th>Channels</th><th>Talk</th><th>Levels</th><th>Hears</th></tr>`+s.ports.map(p=>{
       const st=p.state==='ready'?'ok':(p.state==='error'?'bad':'warn');
-      const hears=p.consumers.map(c=>`${esc(c.speaker||('user '+c.speaker_user_id))}${c.own_port?' (own)':''} <span class="muted">${c.active?c.jitter_ms.toFixed(0)+' ms':'idle'}${c.lost?' · lost '+c.lost:''}</span>`).join('<br>')||'<span class="muted">–</span>';
+      const hears=p.consumers.map(c=>`${esc(c.speaker||('user '+c.speaker_user_id))}${c.own_port?' (own)':''} <span class="muted">via ${esc(c.via)} · ${c.active?c.jitter_ms.toFixed(0)+' ms':'idle'} · vol ${Math.round(c.gain*100)}%${c.lost?' · lost '+c.lost:''}</span>`).join('<br>')||'<span class="muted">–</span>';
       const talkCell=p.kind==='user'?`<span class="pill ${p.talking?'ok':''}">${p.talking?'talking':'off'}${p.locked?' (latched)':''}</span> <span class="muted">${esc(p.talk_sources)} · ${esc(p.trigger_mode)}</span><div class="row"><button onclick="talk('${esc(p.id)}','on')">On</button><button onclick="talk('${esc(p.id)}','latch')">Latch</button><button onclick="talk('${esc(p.id)}','off')">Off</button></div><div class="muted">to ${p.targets.map(t=>esc(t.name||t.type+' '+t.id)).join(', ')||'no targets'}</div>`:'<span class="pill ok">feed</span>';
       return `<tr><td><b>${esc(p.label)}</b><div class="muted">${esc(p.id)}</div></td><td class="${st}">${esc(p.state)}${p.error?'<div class="bad">'+esc(p.error)+'</div>':''}</td>
       <td>in ${p.input_channel||'–'} · out ${p.output_channel||'–'}${p.input_missing&&p.input_channel?' <span class="warn">no MXL input</span>':''}</td><td>${talkCell}</td>

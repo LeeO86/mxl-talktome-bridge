@@ -75,7 +75,8 @@ struct ProducerInfo
     int speakerUserId = 0;
     std::string speakerName;
     std::string speakerKind;
-    std::string appType; // appData.type: "talk", "feed", …
+    std::string appType; // appData.type: "talk", "conference", "user", "feed", …
+    int appId = 0;       // appData.id (the conference, user or feed the talker talks into)
     bool retainOnly = false;
 };
 
@@ -110,6 +111,7 @@ struct SessionInfo
 {
     std::string id;
     std::vector<TargetAudio> targetAudio;
+    picojson::value panelSettings; // the bridge user's remote panel settings ({revision, storage})
 };
 
 struct InventoryChannel
@@ -172,7 +174,9 @@ public:
     ApiResult<ConsumerInfo> createConsumer(std::string const& sessionId, std::string const& producerId);
     ApiResult<bool> resumeConsumer(std::string const& sessionId, std::string const& consumerId);
     ApiResult<bool> deleteConsumer(std::string const& sessionId, std::string const& consumerId);
-    ApiResult<bool> commandResult(std::string const& sessionId, std::string const& commandId, bool ok, std::string const& reason);
+    // `extra` adds fields to the result (volume, muted, report).
+    ApiResult<bool> commandResult(std::string const& sessionId, std::string const& commandId, bool ok, std::string const& reason,
+        picojson::object const& extra = {});
     ApiResult<SendTransport> videoSendTransport(std::string const& sessionId);
     ApiResult<std::string> createVideoProducer(std::string const& sessionId);
     ApiResult<bool> deleteVideo(std::string const& sessionId);

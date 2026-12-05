@@ -310,14 +310,13 @@ bool Port::setup()
         sessionId_ = session.value->id;
         generation = ++generation_;
         ++sessionsCreated_;
-        userVolumes_.clear();
+        volume_ = VolumeBook(config.userId);
+        volume_.setPanelSettings(session.value->panelSettings);
         for (auto const& t : session.value->targetAudio)
         {
-            if (t.type == "user")
-            {
-                userVolumes_[t.id] = t;
-            }
+            volume_.set(t.type, t.id, t.volume, t.muted);
         }
+        sources_.clear();
         seenIds_.clear();
         seenSet_.clear();
         events_.clear();
@@ -457,6 +456,7 @@ void Port::teardown(bool deleteSession, std::string const& reason)
         open_ = false;
         feedPaused_ = false;
         consumerByProducer_.clear();
+        sources_.clear();
         addressedBy_.clear();
         state_ = running_.load() ? "connecting" : "idle";
     }
@@ -564,6 +564,7 @@ void Port::handleEvent(BridgeEvent const& event)
             if (it->second == consumer || it->first == producer)
             {
                 media_->removeConsumer(it->second);
+                sources_.erase(it->first);
                 consumerByProducer_.erase(it);
                 break;
             }
@@ -645,41 +646,47 @@ void Port::handleEvent(BridgeEvent const& event)
     }
     else if (event.event == "api-target-audio-command")
     {
-        auto const action = json::fieldString(p, "action");
-        auto const type = json::fieldString(p, "targetType");
-        int const id = json::fieldInt(p, "targetId", 0);
-        double const step = json::fieldDouble(p, "step", 0.1);
-        bool ok = type == "user";
-        if (ok)
-        {
-            std::lock_guard const lock(mu_);
-            auto& t = userVolumes_[id];
-            t.type = "user";
-            t.id = id;
-            if (action == "volume-up")
-            {
-                t.volume = std::min(2.0, t.volume + step);
-            }
-            else if (action == "volume-down")
-            {
-                t.volume = std::max(0.0, t.volume - step);
-            }
-            else if (action == "mute-toggle")
-            {
-                t.muted = !t.muted;
-            }
-            else
-            {
-                ok = false;
-            }
-        }
-        reconcile(); // re-applies the gains
+        // As TalkToMe's bridge client: volume-up/-down (step 0.01–1, default 0.1, range 0–1) or
+        // mute-toggle for a user, conference or feed target; the result carries the new state.
+        auto const commandId = json::fieldString(p, "commandId");
         std::string session;
+        std::optional<TargetVolume> state;
+        bool feed = false;
+        std::size_t sourceCount = 0;
         {
             std::lock_guard const lock(mu_);
             session = sessionId_;
+            feed = config_.kind == "feed";
+            sourceCount = sources_.size();
+            if (!feed)
+            {
+                state = volume_.command(json::fieldString(p, "action"), json::fieldString(p, "targetType"), json::fieldInt(p, "targetId", 0),
+                    json::fieldDouble(p, "step", 0.1));
+                if (state)
+                {
+                    applyGainsLocked();
+                }
+            }
         }
-        ctx_.api->commandResult(session, json::fieldString(p, "commandId"), ok, ok ? "" : "unsupported");
+        if (feed)
+        {
+            ctx_.api->commandResult(session, commandId, false, "feed-bridge-port");
+        }
+        else if (!state)
+        {
+            ctx_.api->commandResult(session, commandId, false, "unsupported-action");
+        }
+        else
+        {
+            picojson::object extra;
+            extra["volume"] = picojson::value(state->volume);
+            extra["muted"] = picojson::value(state->muted);
+            ctx_.api->commandResult(session, commandId, true, "", extra);
+        }
+        log::info("target_audio", {{"port", config_.id}, {"action", json::fieldString(p, "action")},
+                                      {"target", json::fieldString(p, "targetType") + " " + std::to_string(json::fieldInt(p, "targetId", 0))},
+                                      {"volume", state ? std::to_string(state->volume) : "-"}, {"muted", state && state->muted ? "true" : "false"},
+                                      {"sources", std::to_string(sourceCount)}});
     }
     else if (event.event == "session-kicked")
     {
@@ -689,17 +696,82 @@ void Port::handleEvent(BridgeEvent const& event)
     }
     else if (event.event == "panel-command" || event.event == "panel-state-request")
     {
+        // TalkToMe's remote panel for the bridge user: new panel settings (member levels, listen
+        // exclusions, stopped feeds) and target volumes are applied; talk commands are handled
+        // above; device and production changes are not possible on a bridge.
+        auto const kind = json::fieldString(p, "kind");
+        bool ok = true;
+        std::string reason;
         std::string session;
+        picojson::object extra;
         {
             std::lock_guard const lock(mu_);
             session = sessionId_;
+            if (event.event == "panel-command")
+            {
+                if (auto const settings = json::field(p, "panelSettings"))
+                {
+                    volume_.setPanelSettings(*settings);
+                }
+                if (kind == "target-audio")
+                {
+                    auto const audio = json::field(p, "audio");
+                    auto const type = audio ? json::fieldString(*audio, "targetType") : std::string();
+                    if (!audio || targetKey(type, json::fieldInt(*audio, "targetId", 0)).empty())
+                    {
+                        ok = false;
+                        reason = "Invalid audio target";
+                    }
+                    else
+                    {
+                        volume_.set(type, json::fieldInt(*audio, "targetId", 0), json::fieldDouble(*audio, "volume", 0.9), json::fieldBool(*audio, "muted", false));
+                    }
+                }
+                else if (kind == "production" || kind == "order")
+                {
+                    ok = false;
+                    reason = "not available on a bridge port";
+                }
+                applyGainsLocked();
+            }
+            extra["report"] = picojson::value(panelReportLocked());
         }
-        auto const commandId = json::fieldString(p, "commandId");
-        if (!commandId.empty())
-        {
-            ctx_.api->commandResult(session, commandId, false, "unsupported");
-        }
+        ctx_.api->commandResult(session, json::fieldString(p, "commandId"), ok, reason, extra);
     }
+}
+
+void Port::applyGainsLocked()
+{
+    for (auto const& [producerId, source] : sources_)
+    {
+        media_->setConsumerGain(producerId, volume_.gainFor(source.appType, source.appId, source.speakerUserId));
+    }
+}
+
+picojson::object Port::panelReportLocked() const
+{
+    auto const panel = volume_.panelSettings();
+    picojson::object report;
+    report["revision"] = picojson::value(static_cast<double>(json::fieldInt(panel, "revision", 0)));
+    auto const storage = json::field(panel, "storage");
+    report["storage"] = storage ? *storage : picojson::value(picojson::object{});
+    report["audioStates"] = volume_.audioStates();
+    picojson::array targets;
+    for (auto const& t : talking_ ? config_.targets : std::vector<TalkTarget>{})
+    {
+        picojson::object o;
+        o["type"] = picojson::value(t.type);
+        o["id"] = picojson::value(static_cast<double>(t.id));
+        targets.emplace_back(o);
+    }
+    picojson::object runtime;
+    runtime["devices"] = picojson::value(picojson::array{});
+    runtime["outputSupported"] = picojson::value(false);
+    runtime["talking"] = picojson::value(talking_);
+    runtime["targets"] = picojson::value(targets);
+    runtime["lockedTargets"] = picojson::value(locked_ ? targets : picojson::array{});
+    report["runtime"] = picojson::value(runtime);
+    return report;
 }
 
 void Port::ensureConsumer(ProducerInfo const& producer)
@@ -732,6 +804,9 @@ void Port::ensureConsumer(ProducerInfo const& producer)
     media->producerId = producer.producerId;
     media->speakerUserId = producer.speakerUserId;
     media->speakerName = producer.speakerName;
+    media->via = (producer.appType == "conference" || producer.appType == "feed") && producer.appId > 0
+                     ? producer.appType + " " + std::to_string(producer.appId)
+                     : "user " + std::to_string(producer.speakerUserId);
     media->serverIp = consumer.value->ip;
     media->serverPort = consumer.value->port;
     media->localSsrc = randomSsrc();
@@ -756,17 +831,12 @@ void Port::ensureConsumer(ProducerInfo const& producer)
     }
     media->lastKeepaliveMs = monoNowMs();
     // The gain is set before the consumer resumes, so the first audio already has it.
-    float gain = 1.0F;
     {
         std::lock_guard const lock(mu_);
-        auto const v = userVolumes_.find(producer.speakerUserId);
-        if (v != userVolumes_.end())
-        {
-            gain = v->second.muted ? 0.0F : static_cast<float>(v->second.volume);
-        }
         consumerByProducer_[producer.producerId] = consumer.value->id;
+        sources_[producer.producerId] = producer;
+        media_->setConsumerGain(producer.producerId, volume_.gainFor(producer.appType, producer.appId, producer.speakerUserId));
     }
-    media_->setConsumerGain(producer.producerId, gain);
     auto const consumerId = consumer.value->id;
     media_->addConsumer(std::move(media));
     auto const resumed = ctx_.api->resumeConsumer(session, consumerId);
@@ -801,6 +871,7 @@ void Port::dropConsumerByProducer(std::string const& producerId)
         consumer = it->second;
         session = sessionId_;
         consumerByProducer_.erase(it);
+        sources_.erase(producerId);
     }
     media_->removeConsumer(consumer);
     ctx_.api->deleteConsumer(session, consumer);
@@ -830,16 +901,12 @@ void Port::reconcile()
     {
         active.insert(p.producerId);
         ensureConsumer(p);
-        float gain = 1.0F;
+        std::lock_guard const lock(mu_);
+        if (consumerByProducer_.count(p.producerId) != 0)
         {
-            std::lock_guard const lock(mu_);
-            auto const v = userVolumes_.find(p.speakerUserId);
-            if (v != userVolumes_.end())
-            {
-                gain = v->second.muted ? 0.0F : static_cast<float>(v->second.volume);
-            }
+            sources_[p.producerId] = p;
+            media_->setConsumerGain(p.producerId, volume_.gainFor(p.appType, p.appId, p.speakerUserId));
         }
-        media_->setConsumerGain(p.producerId, gain);
     }
     std::vector<std::string> stale;
     {

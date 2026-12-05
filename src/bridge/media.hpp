@@ -39,6 +39,8 @@ struct ConsumerMedia
     std::string producerId;
     int speakerUserId = 0;
     std::string speakerName;
+    // The target the talker reaches this port through ("conference 3", "user 12"): its volume applies.
+    std::string via;
     // The producer belongs to another port of this bridge (F6 option).
     bool ownBridgePort = false;
     float gain = 1.0F;
@@ -90,8 +92,10 @@ struct ConsumerSnapshot
     std::string consumerId;
     std::string speakerName;
     int speakerUserId = 0;
+    std::string via;
     bool own = false;
     int localPort = 0;
+    float gain = 1.0F;
     JitterStats jitter;
 };
 

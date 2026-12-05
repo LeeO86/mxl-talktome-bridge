@@ -125,6 +125,24 @@ TALK=$($CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/status" | json '[p["talking"]
 [ "$TALK" = False ] || fail "test 3: TalkToMe's external release did not stop talking"
 log "test 3: external trigger press/release ok"
 
+# Volume (as TalkToMe's bridge client): bravo hears alpha through the conference crew, so the
+# conference's volume applies: default 0.9; TalkToMe's volume-down for crew on bravo's port gives
+# 0.8, mute-toggle 0. A volume of the user alpha does not apply to talk through the conference.
+VIA=$($CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/status" | json '[c["via"] for p in d["ports"] if p["input_channel"]==2 for c in p["consumers"]][0]')
+[ "$VIA" = "conference $CREW" ] || fail "volume: alpha reaches bravo via '$VIA', expected 'conference $CREW'"
+gain() { $CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/status" | json '"%.2f" % [c["gain"] for p in d["ports"] if p["input_channel"]==2 for c in p["consumers"]][0]'; }
+[ "$(gain)" = 0.90 ] || fail "volume: default gain $(gain), expected 0.9"
+volume() { $CURL -s -X POST -H "Content-Type: application/json" -H "x-api-key: $API_KEY" -d "{\"action\":\"$1\",\"targetType\":\"$2\",\"targetId\":$3,\"step\":0.1}" \
+  "http://127.0.0.1:$TTM_PORT_HOST/api/v1/companion/users/$BRAVO/target-audio" >/dev/null; sleep 0.5; }
+volume volume-down user "$ALPHA"
+[ "$(gain)" = 0.90 ] || fail "volume: alpha's user volume changed conference talk ($(gain))"
+volume volume-down conference "$CREW"
+[ "$(gain)" = 0.80 ] || fail "volume: after volume-down on crew $(gain), expected 0.8"
+volume mute-toggle conference "$CREW"
+[ "$(gain)" = 0.00 ] || fail "volume: after mute-toggle $(gain), expected 0"
+volume mute-toggle conference "$CREW"
+log "volume: via conference $CREW: default 0.9, volume-down 0.8, mute 0; the user volume does not apply"
+
 # Test 4: TalkToMe restarted: the bridge re-announces, sessions come back, NMOS ids unchanged, the
 # return kept running.
 IDS_BEFORE=$($CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/nmos" | json 'sorted(r["id"] for r in d["resources"])')

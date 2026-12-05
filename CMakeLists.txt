@@ -31,6 +31,7 @@ add_library(ttb-core STATIC
     src/audio/jitter.cpp
     src/tally/tsl.cpp
     src/tally/talktome_tally.cpp
+    src/bridge/volume.cpp
     src/nmos/ids.cpp
     src/media/format.cpp
 )
@@ -49,6 +50,7 @@ if(TTB_BUILD_TESTS)
         tests/unit/test_jitter.cpp
         tests/unit/test_tally.cpp
         tests/unit/test_h264.cpp
+        tests/unit/test_volume.cpp
     )
     target_link_libraries(unit-tests PRIVATE ttb-core)
     add_test(NAME unit-tests COMMAND unit-tests)

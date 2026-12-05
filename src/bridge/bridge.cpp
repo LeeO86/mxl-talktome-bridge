@@ -627,9 +627,11 @@ std::string Bridge::statusJson() const
             picojson::object co;
             co["speaker"] = picojson::value(c.speakerName);
             co["speaker_user_id"] = picojson::value(static_cast<double>(c.speakerUserId));
+            co["via"] = picojson::value(c.via);
             co["own_port"] = picojson::value(c.own);
             co["active"] = picojson::value(c.jitter.active);
             co["local_port"] = picojson::value(static_cast<double>(c.localPort));
+            co["gain"] = picojson::value(static_cast<double>(c.gain));
             co["jitter_ms"] = picojson::value(c.jitter.depthMs);
             co["target_ms"] = picojson::value(c.jitter.targetMs);
             co["packets"] = picojson::value(static_cast<double>(c.jitter.packets));

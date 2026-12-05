@@ -209,6 +209,7 @@ ProducerInfo parseProducer(picojson::value const& value)
     if (auto const app = json::field(value, "appData"))
     {
         p.appType = json::fieldString(*app, "type");
+        p.appId = json::fieldInt(*app, "id", 0);
     }
     return p;
 }
@@ -435,6 +436,10 @@ ApiResult<SessionInfo> TtmApi::createSession(std::string const& bridgeId, std::s
         bad.error = "no sessionId in the answer";
         return failed<SessionInfo>(bad);
     }
+    if (auto const panel = json::field(v, "panelSettings"))
+    {
+        info.panelSettings = *panel;
+    }
     if (auto const states = json::field(v, "targetAudioStates"); states && states->is<picojson::array>())
     {
         for (auto const& item : states->get<picojson::array>())
@@ -562,9 +567,10 @@ ApiResult<bool> TtmApi::deleteConsumer(std::string const& sessionId, std::string
     return r.ok() ? success(r, true) : failed<bool>(r);
 }
 
-ApiResult<bool> TtmApi::commandResult(std::string const& sessionId, std::string const& commandId, bool ok, std::string const& reason)
+ApiResult<bool> TtmApi::commandResult(std::string const& sessionId, std::string const& commandId, bool ok, std::string const& reason,
+    picojson::object const& extra)
 {
-    picojson::object body;
+    picojson::object body = extra;
     if (!commandId.empty())
     {
         body["commandId"] = picojson::value(commandId);

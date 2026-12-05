@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bridge/media.hpp"
+#include "bridge/volume.hpp"
 #include "config/config.hpp"
 #include "rtp/rtp.hpp"
 #include "ttm/api.hpp"
@@ -121,6 +122,10 @@ private:
     void reconcile();
     void evaluateTalk();
     void evaluateFeedPause();
+    // Re-applies every consumer's gain from volume_ (after a volume or panel change). mu_ held.
+    void applyGainsLocked();
+    // TalkToMe's remote panel report for a command result. mu_ held.
+    picojson::object panelReportLocked() const;
     void applyControl();
     bool check(int status, std::string const& what, std::string const& error);
     void waitFor(int ms);
@@ -150,7 +155,9 @@ private:
     std::set<std::string> seenSet_;
     std::map<std::string, std::string> consumerByProducer_; // producer → consumer
     std::set<std::string> failedProducers_;
-    std::map<int, TargetAudio> userVolumes_; // speaker user id → volume
+    // Per-talker volumes as TalkToMe's bridge client applies them (conference/feed/user, panel).
+    VolumeBook volume_;
+    std::map<std::string, ProducerInfo> sources_; // producer → who talks through it
     std::vector<std::string> addressedBy_;
     bool talking_ = false; // the server has us talking (resume + talk-state done)
     bool locked_ = false;
