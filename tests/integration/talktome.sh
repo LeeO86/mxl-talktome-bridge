@@ -51,13 +51,16 @@ BRIDGE_ID=$($CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/status" | json 'd["bridg
 log "bridge announced as $BRIDGE_ID"
 
 measure() { # measure FLOW SECONDS: tone bursts on a flow of the bridge's output domain; fails loudly
-  local out code=0
-  out=$(docker exec "$BRIDGE" ttb-flow-tool measure "/Volumes/mxl/$OUT_DOMAIN" "$1" "$2" 2>&1) || code=$?
-  if [ "$code" -ne 0 ]; then
-    log "measure $1 failed (exit $code): $out" >&2
+  local out err code=0
+  err=$(mktemp)
+  out=$(docker exec "$BRIDGE" ttb-flow-tool measure "/Volumes/mxl/$OUT_DOMAIN" "$1" "$2" 2>"$err") || code=$?
+  if [ "$code" -ne 0 ] || ! echo "$out" | json 'd["bursts"]' >/dev/null 2>&1; then
+    log "measure $1 failed (exit $code): $out $(cat "$err")" >&2
     docker ps -a --filter "name=$BRIDGE" --format '{{.Names}} {{.Status}}' >&2
+    rm -f "$err"
     return 1
   fi
+  rm -f "$err"
   echo "$out"
 }
 
