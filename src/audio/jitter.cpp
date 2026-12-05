@@ -209,6 +209,10 @@ bool JitterBuffer::fill(std::int64_t upTo)
             }
         }
         std::int64_t const until = after != packets_.end() ? std::min(after->first, upTo) : upTo;
+        if (until <= next)
+        {
+            break; // cannot happen (lower_bound, loop condition); never insert a negative count
+        }
         pcm_.insert(pcm_.end(), static_cast<std::size_t>((until - next) * kChannels), 0.0F);
     }
     return real;
@@ -252,9 +256,12 @@ bool JitterBuffer::pull(int frames, float gain, float* mix)
     {
         slip = error > 0 ? std::max(1, frames / 100) : -std::max(1, frames / 100);
     }
-    int const inFrames = frames + slip;
+    // Decode enough for both outcomes: the slip may be dropped below (loud audio), and then the
+    // block plays `frames` samples even when it planned fewer.
+    int const inFrames = frames + std::max(slip, 0);
     fill(play_ + inFrames);
-    block_.assign(pcm_.begin(), pcm_.begin() + static_cast<std::ptrdiff_t>(inFrames * kChannels));
+    block_.assign(pcm_.begin(), pcm_.begin() + static_cast<std::ptrdiff_t>(std::min(pcm_.size(), static_cast<std::size_t>(inFrames * kChannels))));
+    block_.resize(static_cast<std::size_t>(inFrames * kChannels), 0.0F);
     if (slip != 0)
     {
         auto const level = measure(block_.data(), block_.size());
@@ -277,18 +284,21 @@ bool JitterBuffer::pull(int frames, float gain, float* mix)
     }
     // Far too deep (the target dropped, a burst arrived) and silent: drop a whole silent block.
     // Nothing audible is lost; the 1-in-100 rule above is for audio that can be heard.
+    int const used = frames + slip; // samples this block takes from pcm_ (pcm_ holds at least that)
     if (flowing && error > kCatchUpSamples && slip >= 0)
     {
         std::int64_t const extra = std::min<std::int64_t>(frames, static_cast<std::int64_t>(error) - kSlipThreshold);
-        fill(play_ + inFrames + extra);
-        auto const begin = pcm_.begin() + static_cast<std::ptrdiff_t>(inFrames * kChannels);
-        auto const end = begin + static_cast<std::ptrdiff_t>(extra * kChannels);
+        fill(play_ + used + extra);
+        auto const from = std::min(pcm_.size(), static_cast<std::size_t>(used * kChannels));
+        auto const to = std::min(pcm_.size(), from + static_cast<std::size_t>(extra * kChannels));
+        auto const begin = pcm_.begin() + static_cast<std::ptrdiff_t>(from);
+        auto const end = pcm_.begin() + static_cast<std::ptrdiff_t>(to);
         float peak = 0;
         for (auto it = pcm_.begin(); it != end; ++it)
         {
             peak = std::max(peak, std::fabs(*it));
         }
-        if (peak < kSilentPeak)
+        if (peak < kSilentPeak && to - from == static_cast<std::size_t>(extra * kChannels))
         {
             pcm_.erase(begin, end);
             play_ += extra;
@@ -296,7 +306,6 @@ bool JitterBuffer::pull(int frames, float gain, float* mix)
             stats_.slips += static_cast<std::uint64_t>(extra);
         }
     }
-    int const used = frames + slip;
     if (slip == 0)
     {
         for (int i = 0; i < frames * kChannels; ++i)
@@ -322,7 +331,10 @@ bool JitterBuffer::pull(int frames, float gain, float* mix)
             }
         }
     }
-    pcm_.erase(pcm_.begin(), pcm_.begin() + static_cast<std::ptrdiff_t>(used * kChannels));
+    // Never erase past the end (that corrupts the deque); a shortfall plays as silence above and
+    // the time line still moves on by `used`.
+    auto const take = std::min(pcm_.size(), static_cast<std::size_t>(used * kChannels));
+    pcm_.erase(pcm_.begin(), pcm_.begin() + static_cast<std::ptrdiff_t>(take));
     play_ += used;
     return true;
 }

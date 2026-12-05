@@ -162,3 +162,34 @@ TEST_CASE("a fast sender's clock is absorbed by slips, not resyncs")
     CHECK(jb.stats().resyncs <= 1);
     CHECK(jb.stats().depthMs < 120);
 }
+
+TEST_CASE("talk ends in loud audio while the buffer runs shallow: no read past the buffer")
+{
+    // A slow sender (0.5 %) makes the buffer shallow, so slips of −4 samples are planned; the tone
+    // is loud, so they are dropped again. When the talker stops, the block is filled with silence
+    // exactly up to the planned length: the block must still not take more than the buffer holds.
+    // (Before the fix this erased past the end of the buffer; _GLIBCXX_DEBUG reports it.)
+    auto const frames = toneFrames(1);
+    for (int stopAfterBlocks = 200; stopAfterBlocks < 260; stopAfterBlocks += 3)
+    {
+        JitterBuffer jb;
+        std::uint32_t ts = 0;
+        std::uint16_t seq = 0;
+        std::int64_t pulled = 0;
+        double nextSend = 0;
+        std::vector<float> mix(960);
+        for (int block = 0; block < stopAfterBlocks + 100; ++block)
+        {
+            while (block < stopAfterBlocks && nextSend <= static_cast<double>(pulled))
+            {
+                jb.push(seq++, ts, frames[0].data(), frames[0].size(), static_cast<std::int64_t>(nextSend));
+                ts += 960;
+                nextSend += 960 * 1.005;
+            }
+            std::fill(mix.begin(), mix.end(), 0.0F);
+            jb.pull(480, 1.0F, mix.data());
+            pulled += 480;
+        }
+        CHECK(jb.stats().late == 0);
+    }
+}
