@@ -21,6 +21,10 @@
 #include <thread>
 
 #include <pthread.h>
+
+#if defined(TTB_HAS_UI)
+#include "ops/webui_generated.hpp"
+#endif
 #include <sys/stat.h>
 
 namespace
@@ -64,7 +68,8 @@ int main()
     }).detach();
 
     ConfigError configError;
-    auto env = parseEnv(processEnv(), configError);
+    auto const envLookup = processEnv();
+    auto env = parseEnv(envLookup, configError);
     log::setLevel(env.logLevel);
     if (!configError.empty())
     {
@@ -163,7 +168,10 @@ int main()
         return 75;
     }
 
-    Api api(env, bridge, nmos, store, [&env] { return isDirectory(env.mxlDomainScanPath); });
+    Api api(env, environmentJson(envLookup, env), bridge, nmos, store, [&env] { return isDirectory(env.mxlDomainScanPath); });
+#if defined(TTB_HAS_UI)
+    api.setIndex(std::string(webui::indexHtml()));
+#endif
     HttpServer server;
     server.setHandler([&api](HttpRequest const& request) { return api.handle(request); });
     if (!server.start(env.webPort))
@@ -175,10 +183,21 @@ int main()
     bridge.start();
     log::info("ready_to_serve", {{"web_port", std::to_string(env.webPort)}, {"bridge_id", store.get().bridgeId}});
 
+    // The web UI's live view: the status on the WebSocket /api/v1/events, four times a second.
+    std::atomic<bool> pushing{true};
+    std::thread push([&] {
+        while (pushing.load())
+        {
+            server.broadcast(bridge.statusJson());
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        }
+    });
     while (gSignal.load() == 0)
     {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
+    pushing.store(false);
+    push.join();
     int const signal = gSignal.load();
     log::info("stopping", {{"signal", std::to_string(signal)}});
     // A watchdog: whatever hangs, the process is gone within SHUTDOWN_TIMEOUT_S.

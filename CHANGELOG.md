@@ -34,5 +34,9 @@ First release (SPECIFICATION.md 1.0 with the repo additions).
 - HTTP proxy support (`HTTPS_PROXY`, `NO_PROXY`), `TALKTOME_CA_FILE`, `TALKTOME_TLS_VERIFY`.
 - Platform contract: standard environment, seeded NMOS ids, static registry with DNS-SD off,
   `/livez`, `/readyz`, `/metrics`, export and import, exit codes 75/78/143, ordered shutdown.
-- Web UI, Kubernetes example, unit tests, lifecycle and TalkToMe acceptance tests, CI and a
+- Web UI (Vue 3, the same structure and look as the other MXL media functions): tabs Ports,
+  Channels, Tally, NMOS, Status and Settings, live over the WebSocket `/api/v1/events`.
+- Monitoring: process CPU, memory and thread metrics; a Grafana dashboard; a ServiceMonitor and a
+  Service in the Kubernetes example; a Docker Compose demo with TalkToMe, Prometheus and Grafana.
+- Kubernetes example, unit tests, lifecycle and TalkToMe acceptance tests, CI and a
   release workflow (a `vX.Y.Z` tag publishes the image and creates the GitHub release).

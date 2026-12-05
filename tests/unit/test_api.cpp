@@ -11,7 +11,8 @@ TEST_CASE("TalkToMe runtime config (buildBridgeRuntimeConfig shape)")
     auto const v = json::parse(R"({"bridgeId":"b","revision":"abc","ports":[
       {"id":"user-12","kind":"user","userId":12,"feedId":null,"label":"Cam 1","audioLevels":{"input":{"gainDb":-6,"muted":false},"output":{"gainDb":3,"muted":true}},
        "testToneHz":400,"enabled":true,"input":{"deviceId":"mxl:2:in","leftChannel":1,"rightChannel":2},"output":{"deviceId":"mxl:3:out","leftChannel":2,"rightChannel":1},
-       "trigger":{"mode":"audio-level","targets":[{"type":"conference","id":4},{"type":"user","id":7}],"target":{"type":"conference","id":4},"thresholdDb":-40}},
+       "trigger":{"mode":"audio-level","targets":[{"type":"conference","id":4},{"type":"user","id":7}],"target":{"type":"conference","id":4},"thresholdDb":-40},
+       "triggerTargets":[{"type":"conference","id":4,"name":"crew"}]},
       {"id":"feed-3","kind":"feed","userId":null,"feedId":3,"label":"PGM","enabled":true,"input":{"deviceId":"mxl:1:in","leftChannel":1,"rightChannel":2},"output":null,
        "videoSource":"webcam:recv:0123456789abcdef","videoAllowed":true}]})", &err);
     REQUIRE(err.empty());
@@ -26,6 +27,7 @@ TEST_CASE("TalkToMe runtime config (buildBridgeRuntimeConfig shape)")
     CHECK(u.triggerMode == "audio-level");
     REQUIRE(u.targets.size() == 2);
     CHECK(u.targets[1] == TalkTarget{"user", 7, ""});
+    CHECK(u.targets[0].name == "crew");
     CHECK(u.thresholdDb == -40);
     CHECK(u.inputLevel.gainDb == -6);
     CHECK(u.outputLevel.muted);

@@ -3,7 +3,6 @@
 #include "bridge/bridge.hpp"
 #include "config/store.hpp"
 #include "nmos/node.hpp"
-#include "ops/webui.hpp"
 #include "util/jsonutil.hpp"
 #include "util/logging.hpp"
 #include "version.hpp"
@@ -96,8 +95,8 @@ bool applySettingsDocument(SettingsStore& store, std::string const& body, int ch
         error);
 }
 
-Api::Api(EnvConfig const& env, Bridge& bridge, NmosNode& nmos, SettingsStore& store, std::function<bool()> mxlReady)
-    : env_(env), bridge_(bridge), nmos_(nmos), store_(store), mxlReady_(std::move(mxlReady))
+Api::Api(EnvConfig const& env, std::string environmentJson, Bridge& bridge, NmosNode& nmos, SettingsStore& store, std::function<bool()> mxlReady)
+    : env_(env), environment_(std::move(environmentJson)), bridge_(bridge), nmos_(nmos), store_(store), mxlReady_(std::move(mxlReady))
 {
 }
 
@@ -131,7 +130,11 @@ HttpResponse Api::handle(HttpRequest const& r)
     }
     if (path == "/" || path == "/index.html")
     {
-        return text(200, kWebUi, "text/html; charset=utf-8");
+        if (index_.empty())
+        {
+            return text(200, "mxl-talktome-bridge: built without the web UI. The API is under /api/v1/.\n");
+        }
+        return text(200, index_, "text/html; charset=utf-8");
     }
     if (path == "/api/v1/info" && r.method == "GET")
     {
@@ -139,7 +142,17 @@ HttpResponse Api::handle(HttpRequest const& r)
         o["name"] = picojson::value(std::string("mxl-talktome-bridge"));
         o["version"] = picojson::value(std::string(kVersion));
         o["tested_talktome"] = picojson::value(std::string("1.6.8-") + kTestedTalkToMe);
+        o["mxl"] = picojson::value(std::string(kMxlRef).substr(0, 7));
+        o["nmos_cpp"] = picojson::value(std::string(kNmosCppRef).substr(0, 7));
+        o["label"] = picojson::value(env_.nmosLabel.empty() ? env_.bridgeName : env_.nmosLabel);
+        o["channels"] = picojson::value(static_cast<double>(env_.channels));
+        o["tsl_enabled"] = picojson::value(env_.tslEnable);
+        o["api_key_from_env"] = picojson::value(!env_.talktomeApiKey.empty());
         return jsonResponse(200, picojson::value(o).serialize());
+    }
+    if (path == "/api/v1/environment" && r.method == "GET")
+    {
+        return jsonResponse(200, environment_);
     }
     if (path == "/api/v1/status" && r.method == "GET")
     {

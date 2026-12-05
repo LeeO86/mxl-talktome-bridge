@@ -108,7 +108,8 @@ the key.
 **Event mode.** TalkToMe closes a whole session when its event stream closes. A proxy that buffers
 or cuts long-lived responses would therefore drop every port. With `auto` the bridge starts with
 the event stream and switches to polling (until restart) when the stream's first bytes do not
-arrive within 5 s or the stream drops more than twice in 10 minutes; the log has
+arrive within 5 s or the stream drops more than twice in 10 minutes (drops of several ports
+within 5 s, as after a TalkToMe restart, count as one); the log has
 `events_mode_fallback` with the reason, and `/api/v1/status` shows the mode.
 
 ## Ports and networking
@@ -164,6 +165,25 @@ device advertises one `urn:x-nmos:control:sr-ctrl/v1.2` control.
 | `POST /api/v1/config/import` | Restores an export (settings only; IS-05 state and secrets are not taken from it) |
 | `PUT /api/v1/talktome/api-key` | Body `{"api_key":"…"}`: sets the key when it does not come from the environment (write-only) |
 
+## Web UI
+
+`http://<node>:<WEB_PORT>/` uses only this API (live values over the WebSocket `/api/v1/events`,
+four times a second). The tabs keep their place in the URL (`#ports`); the page follows the
+browser's light or dark theme.
+
+- **Ports**: every TalkToMe port with its session, talk state and Talk / Latch / Off buttons, input
+  and return levels, trigger and targets, who addresses it, and the talkers it hears (via which
+  conference or user, volume, jitter buffer, loss, concealment); feed ports with their video.
+- **Channels**: per channel the label, the input channels that feed TalkToMe and what happens
+  without input (edited here, applied with Apply), the IS-05 connections and the return flow.
+- **Tally**: what TalkToMe shows on PGM and PRV, refused calls, and the mappings (priority order,
+  TSL index, TalkToMe login name) and the production id.
+- **NMOS**: node, registration, ids, and every sender and receiver with its connection.
+- **Status**: the parts of `/readyz`, the TalkToMe connection (version, credentials, event mode, RTP
+  ports), versions, and the counters per port.
+- **Settings**: the mix-minus option, the write-only API key, export and import, and every
+  environment setting with its origin (read-only).
+
 `bridge.json`:
 
 ```json
@@ -212,7 +232,14 @@ All names start with `mxl_talktome_bridge_`.
 | `mxl_late_total` | `channel`, `direction` | MXL blocks not read (`in`) or not written (`out`) in time |
 | `tally_refused_total` | `reason` | Refused tally calls (`unknown_user`, `not_in_production`, `unknown_production`, `unreachable`, `http_<status>`) |
 | `tally_on_air` | `index`, `user`, `bus` | 1 for the mapping TalkToMe shows on `pgm` or `prv` |
+| `process_cpu_seconds_total` | | CPU time of the process |
+| `process_resident_memory_bytes` | | Resident memory |
+| `process_threads` | | Threads |
 | `build_info` | `version` | Build |
+
+`deploy/grafana/mxl-talktome-bridge.json` graphs them (bridge, ports, MXL, tally, process);
+`deploy/monitoring/servicemonitor.yaml` scrapes `/metrics` through the Service in the Kubernetes
+example.
 
 ## Feed video
 
@@ -225,6 +252,68 @@ OpenH264 on the CPU. Without input the feed sends a black slate at 1 fps. TalkTo
 video only to users and guests that have the feed assigned; a bridge cannot receive video, so
 there is no video from TalkToMe into MXL.
 
+## Platform
+
+The bridge runs on the pod network: it needs no address that TalkToMe can reach (see "Ports and
+networking"), only a route to TalkToMe's web port and its UDP media range. Set `NMOS_HOST_ADDRESS` to
+the pod IP (`status.podIP`). Set `NMOS_SEED` to `<production>-<function>`, `NMOS_LABEL`, and
+`NMOS_TAGS` for the production and function. Point `NMOS_REGISTRY_ADDRESS` and `NMOS_QUERY_ADDRESS`
+at the platform registry and leave DNS-SD off. Mount the MXL root at `MXL_DOMAIN_SCAN_PATH` (read and
+write: the bridge writes its return flows into its own output domain) and a writable `/config` (an
+RWO volume; `bridge.json` is the item the platform's state store saves, `bridge-token` stays out of
+it). Give the TalkToMe API key as a mounted secret (`TALKTOME_API_KEY_FILE`). Behind a proxy set
+`HTTPS_PROXY` and `NO_PROXY` (keep the registry and the MXL hosts out of the proxy) and, for a
+TLS-intercepting proxy, `TALKTOME_CA_FILE`. For tally set `TSL_ENABLE=true` and give `TSL_UDP_PORT` and
+`TSL_TCP_PORT` per instance. `terminationGracePeriodSeconds` must be greater than
+`SHUTDOWN_TIMEOUT_S`. The process runs as uid 1000 and needs no extra capabilities or `hostIPC`. For
+feed video on NVENC add `runtimeClassName: nvidia` and `nvidia.com/gpu: 1`; without a GPU it encodes
+with OpenH264 on the CPU. One instance per production.
+
+On the TalkToMe side: one TalkToMe user per user port, used only by the bridge (a new session of a
+user ends its other logins), with its talk targets; feed video needs a feed with feed video allowed.
+
+## Run a demo
+
+```bash
+docker compose -f docker/docker-compose.demo.yaml up
+```
+
+The demo starts a registration stand-in, TalkToMe 1.6.9, a tone writer (a burst at the start of
+every second), the bridge with two channels, Prometheus (`:9090`) and Grafana (`:3000`, dashboard
+"MXL TalkToMe Bridge"). Then:
+
+1. Open TalkToMe's admin at `http://127.0.0.1:8443/` (user `admin`, password `talktom3`, change it
+   when asked). Create two users, for example `alpha` and `bravo`, and a conference `crew`; make both
+   members of `crew` and give both `crew` as a talk target.
+2. In each user's bridge settings pick the bridge "TalkToMe bridge (demo)": `alpha` with input
+   `MXL 1 (MXL to TalkToMe)`, output `MXL 1 (TalkToMe to MXL)` and trigger "always on" to `crew`;
+   `bravo` with `MXL 2 …` and trigger "external".
+3. Route the tone to channel 1 with IS-05:
+
+```bash
+RX=$(curl -sf http://127.0.0.1:8210/api/v1/nmos | python3 -c 'import json,sys; print(next(r["id"] for r in json.load(sys.stdin)["resources"] if r["channel"]==1 and r["what"]=="talk audio"))')
+curl -sf -X PATCH "http://127.0.0.1:3310/x-nmos/connection/v1.2/single/receivers/${RX}/staged" \
+  -H 'Content-Type: application/json' \
+  -d '{"master_enable": true, "activation": {"mode": "activate_immediate"},
+       "transport_params": [{"mxl_domain_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                             "mxl_flow_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}]}'
+```
+
+The web UI at `http://127.0.0.1:8210/` then shows `bravo` hearing `alpha` via `conference …`, and
+channel 2's return flow carries the tone bursts. Log in to TalkToMe's web client as a third user in
+`crew` to hear it in a browser (the browser needs HTTPS or `localhost` for the microphone).
+
+`docker/docker-compose.host.yaml` is the bridge against `/Volumes/mxl`, a facility registry and a
+TalkToMe server.
+
+## Kubernetes
+
+`deploy/mxl-talktome-bridge.yaml` is a one-replica Deployment (strategy Recreate) on the pod
+network with a Service for the web port, the platform's standard environment, the MXL root as
+hostPath, an RWO volume at `/config`, the API key from a Secret, probes on `/livez` and `/readyz`,
+uid 1000 with all capabilities dropped. `deploy/monitoring/servicemonitor.yaml` scrapes `/metrics`;
+`deploy/grafana/mxl-talktome-bridge.json` is the dashboard.
+
 ## Build and test
 
 ```bash
@@ -234,7 +323,9 @@ tests/integration/lifecycle.sh mxl-talktome-bridge:dev             # §9 test 8
 tests/integration/talktome.sh mxl-talktome-bridge:dev              # §9 tests 1–4, 6, 7 (5 with NETEM=1)
 ```
 
-The image builds MXL, nmos-cpp and a small LGPL FFmpeg (NVENC and OpenH264 encoders only). The
+The image builds the web UI (Vue 3, Vite, `web/`) in a Node stage, MXL, nmos-cpp and a small LGPL
+FFmpeg (NVENC and OpenH264 encoders only). For UI work: `cd web && npm ci && npm run dev` with a
+bridge on `WEB_PORT` (the dev server serves the page; point it at the API with a proxy). The
 integration tests start TalkToMe's own image (pinned by digest), seed users, a conference and a
 feed through TalkToMe's admin API, and use `ttb-flow-tool` (in the image) to write tone bursts and
 v210 into MXL and measure the return. CI runs them against TalkToMe 1.6.8, 1.6.9 and 1.6.10.

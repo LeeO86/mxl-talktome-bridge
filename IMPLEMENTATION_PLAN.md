@@ -53,8 +53,6 @@ The MXL and nmos-cpp pins are the same as in mxl-webrtc-monitor and mxl-srt-gate
   conference/feed volume by the producer's appData, else the user volume; default 0.9; 0–1; the
   panel's member levels, listen exclusions and stopped feeds. Kept from this repo: the soft limiter
   instead of a hard cut at ±1.
-- **Web UI.** One embedded HTML page without a build step (the siblings use Vue); it only shows
-  status and the editable settings.
 
 ## Open
 

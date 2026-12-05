@@ -123,6 +123,10 @@ EnvConfig parseEnv(EnvLookup const& env, ConfigError& error);
 char const* toName(EventsMode mode);
 char const* toName(NoInputMode mode);
 
+// GET /api/v1/environment: every setting of the README table with its value and origin ("env" or
+// "default"); secrets show only whether they are set.
+std::string environmentJson(EnvLookup const& env, EnvConfig const& config);
+
 // bridge.json ↔ BridgeSettings. parseSettings fills defaults for missing keys and reports bad
 // values in `error`; `channels` is the configured channel count.
 BridgeSettings parseSettings(std::string const& json, int channels, ConfigError& error);

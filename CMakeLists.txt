@@ -80,8 +80,44 @@ if(mxl_FOUND)
     endif()
     target_compile_options(ttb-media PRIVATE -Wall -Wextra -Wno-unused-parameter)
 
-    add_executable(mxl-talktome-bridge src/main.cpp src/nmos/node.cpp)
+    # The Vue web UI (web/) as one HTML file in a generated header. The image build makes
+    # web/dist/index.html in a Node stage; a local build runs npm when it is installed.
+    option(TTB_USE_PREBUILT_WEBUI "Embed web/dist/index.html instead of running npm" OFF)
+    set(WEBUI_GENERATED ${CMAKE_CURRENT_BINARY_DIR}/generated/ops/webui_generated.hpp)
+    find_program(NPM_EXECUTABLE npm)
+    set(TTB_UI_SOURCE "")
+    if(TTB_USE_PREBUILT_WEBUI)
+        set(WEBUI_HTML ${CMAKE_CURRENT_SOURCE_DIR}/web/dist/index.html)
+        if(NOT EXISTS ${WEBUI_HTML})
+            message(FATAL_ERROR "TTB_USE_PREBUILT_WEBUI=ON but ${WEBUI_HTML} is missing")
+        endif()
+    elseif(NPM_EXECUTABLE AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/web/package-lock.json)
+        file(GLOB_RECURSE WEBUI_SOURCES CONFIGURE_DEPENDS web/src/* web/index.html web/package.json web/vite.config.js)
+        set(WEBUI_HTML ${CMAKE_CURRENT_SOURCE_DIR}/web/dist/index.html)
+        add_custom_command(
+            OUTPUT ${WEBUI_HTML}
+            COMMAND ${NPM_EXECUTABLE} ci --no-fund --no-audit
+            COMMAND ${NPM_EXECUTABLE} run build
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/web
+            DEPENDS ${WEBUI_SOURCES}
+            COMMENT "Building the Vue web UI"
+            VERBATIM)
+    endif()
+    if(WEBUI_HTML)
+        add_custom_command(
+            OUTPUT ${WEBUI_GENERATED}
+            COMMAND ${CMAKE_COMMAND} -DINPUT=${WEBUI_HTML} -DOUTPUT=${WEBUI_GENERATED} -DVAR=indexHtml -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedFile.cmake
+            DEPENDS ${WEBUI_HTML} cmake/EmbedFile.cmake
+            COMMENT "Embedding the web UI")
+        set(TTB_UI_SOURCE ${WEBUI_GENERATED})
+    endif()
+
+    add_executable(mxl-talktome-bridge src/main.cpp src/nmos/node.cpp ${TTB_UI_SOURCE})
     target_link_libraries(mxl-talktome-bridge PRIVATE ttb-media)
+    target_include_directories(mxl-talktome-bridge PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+    if(TTB_UI_SOURCE)
+        target_compile_definitions(mxl-talktome-bridge PRIVATE TTB_HAS_UI=1)
+    endif()
     target_compile_options(mxl-talktome-bridge PRIVATE -Wall -Wextra -Wno-unused-parameter)
 
     if(TTB_WITH_NMOS)

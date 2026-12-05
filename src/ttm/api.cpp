@@ -180,6 +180,20 @@ TtmConfig parseTtmConfig(picojson::value const& value)
                     port.targets.push_back(parseTarget(*target));
                 }
             }
+            // TalkToMe sends the names separately (triggerTargets); the bridge shows them.
+            if (auto const named = json::field(p, "triggerTargets"); named && named->is<picojson::array>())
+            {
+                for (auto& t : port.targets)
+                {
+                    for (auto const& n : named->get<picojson::array>())
+                    {
+                        if (json::fieldString(n, "type") == t.type && json::fieldInt(n, "id", 0) == t.id)
+                        {
+                            t.name = json::fieldString(n, "name");
+                        }
+                    }
+                }
+            }
             if (auto const levels = json::field(p, "audioLevels"))
             {
                 port.inputLevel = parseLevel(*levels, "input");

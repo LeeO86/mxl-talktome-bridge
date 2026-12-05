@@ -7,6 +7,7 @@
 #include <cctype>
 #include <fstream>
 #include <sstream>
+#include <tuple>
 
 extern char** environ;
 
@@ -292,6 +293,68 @@ EnvConfig parseEnv(EnvLookup const& env, ConfigError& error)
         }
     }
     return c;
+}
+
+std::string environmentJson(EnvLookup const& env, EnvConfig const& c)
+{
+    auto const b = [](bool v) { return std::string(v ? "true" : "false"); };
+    auto const i = [](long long v) { return std::to_string(v); };
+    // name, effective value, secret
+    std::vector<std::tuple<std::string, std::string, bool>> const rows{
+        {"WEB_PORT", i(c.webPort), false},
+        {"NMOS_PORT", i(c.nmosPort), false},
+        {"NMOS_HOST_ADDRESS", c.nmosHostAddress, false},
+        {"NMOS_SEED", c.nmosSeed, false},
+        {"NMOS_LABEL", c.nmosLabel, false},
+        {"NMOS_TAGS", c.nmosTags, false},
+        {"NMOS_REGISTRY_ADDRESS", c.nmosRegistryAddress, false},
+        {"NMOS_REGISTRY_PORT", i(c.nmosRegistryPort), false},
+        {"NMOS_QUERY_ADDRESS", c.nmosQueryAddress, false},
+        {"NMOS_QUERY_PORT", i(c.nmosQueryPort), false},
+        {"NMOS_DNS_SD", b(c.nmosDnsSd), false},
+        {"MXL_DOMAIN_SCAN_PATH", c.mxlDomainScanPath, false},
+        {"MXL_OUTPUT_DOMAIN_ID", c.mxlOutputDomainId, false},
+        {"MXL_OUTPUT_DOMAIN_DIR", c.mxlOutputDomainDir, false},
+        {"MXL_HISTORY_DURATION", i(c.mxlHistoryNs / 1'000'000) + " ms", false},
+        {"MXL_CLEANUP_ON_EXIT", b(c.mxlCleanupOnExit), false},
+        {"SHUTDOWN_TIMEOUT_S", i(c.shutdownTimeoutS), false},
+        {"TSL_ENABLE", b(c.tslEnable), false},
+        {"TSL_UDP_PORT", i(c.tslUdpPort), false},
+        {"TSL_TCP_PORT", i(c.tslTcpPort), false},
+        {"CONFIG_DIR", c.configDir, false},
+        {"LOG_LEVEL", c.logLevel, false},
+        {"TALKTOME_URL", c.talktomeUrl, false},
+        {"TALKTOME_API_KEY", c.talktomeApiKey.empty() ? "" : "(set)", true},
+        {"TALKTOME_API_KEY_FILE", get(env, "TALKTOME_API_KEY_FILE"), false},
+        {"TALKTOME_CA_FILE", c.talktomeCaFile, false},
+        {"TALKTOME_TLS_VERIFY", b(c.talktomeTlsVerify), false},
+        {"HTTPS_PROXY", get(env, "HTTPS_PROXY", get(env, "https_proxy")), false},
+        {"HTTP_PROXY", get(env, "HTTP_PROXY", get(env, "http_proxy")), false},
+        {"NO_PROXY", get(env, "NO_PROXY", get(env, "no_proxy")), false},
+        {"TALKTOME_EVENTS", toName(c.eventsMode), false},
+        {"TALKTOME_POLL_MS", i(c.pollMs), false},
+        {"RTP_PORT_MIN", i(c.rtpPortMin), false},
+        {"RTP_PORT_MAX", i(c.rtpPortMax), false},
+        {"BRIDGE_NAME", c.bridgeName, false},
+        {"CHANNELS", i(c.channels), false},
+        {"OPUS_FRAME_MS", i(c.opusFrameMs), false},
+        {"OPUS_BITRATE", i(c.opusBitrate), false},
+        {"TALK_READ_OFFSET_MS", i(c.talkReadOffsetMs), false},
+        {"VIDEO_ENCODER", c.videoEncoder, false},
+        {"VIDEO_BITRATE_KBPS", i(c.videoBitrateKbps), false},
+    };
+    picojson::array list;
+    for (auto const& [name, value, secret] : rows)
+    {
+        picojson::object o;
+        o["name"] = picojson::value(name);
+        o["value"] = picojson::value(value);
+        bool const fromEnv = !get(env, name).empty() || (name == "TALKTOME_API_KEY" && !get(env, "TALKTOME_API_KEY_FILE").empty());
+        o["origin"] = picojson::value(std::string(fromEnv ? "env" : "default"));
+        o["secret"] = picojson::value(secret);
+        list.emplace_back(o);
+    }
+    return picojson::value(list).serialize();
 }
 
 void normalizeChannels(BridgeSettings& settings, int channels)

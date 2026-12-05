@@ -32,7 +32,11 @@ docker build --target build -f docker/Dockerfile -t ttb-build .   # compile + un
 docker build -f docker/Dockerfile -t mxl-talktome-bridge:dev .     # runtime image
 tests/integration/lifecycle.sh mxl-talktome-bridge:dev             # start, ready, SIGTERM, cleanup
 tests/integration/talktome.sh mxl-talktome-bridge:dev              # §9 against a TalkToMe container
+docker compose -f docker/docker-compose.demo.yaml up               # demo: TalkToMe, Prometheus, Grafana
 ```
+
+The web UI is `web/` (Vue 3 + Vite, one HTML file embedded at build time); it uses only the
+public API, like the other media functions' UIs.
 
 ## Conventions
 

@@ -260,4 +260,9 @@ ttm POST /users '{"name":"bravo","password":"bravo-pw-1"}' >/dev/null
 expect_state "- bravo" "after a TalkToMe restart both buses are sent again" 25
 log "test 7: tally ok"
 
+# Two TalkToMe restarts (tests 4 and 7) end every port's event stream at once; that is not a
+# cutting proxy, so the bridge must still read events from the stream (auto mode).
+MODE=$($CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/status" | json 'd["events_mode"] + " " + (d["events_mode_reason"] or "-")')
+[ "${EVENTS:-auto}" != auto ] || [ "$MODE" = "auto -" ] || fail "events mode after two TalkToMe restarts: $MODE (expected auto, no fallback)"
+
 log "PASS"

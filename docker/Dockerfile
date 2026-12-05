@@ -1,6 +1,14 @@
 # syntax=docker/dockerfile:1
 # Pins: keep in sync with .github/workflows/ci.yaml and src/version.hpp (same pins as the other
 # MXL media functions: mxl-webrtc-monitor, mxl-srt-gateway).
+# The web UI (Vue 3 + Vite) as one HTML file, embedded into the binary.
+FROM node:22-bookworm AS webui
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-fund --no-audit
+COPY web/ ./
+RUN npm run build
+
 FROM ubuntu:24.04 AS build
 ARG MXL_REF=218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7
 ARG NMOS_CPP_REF=fe303849527394b03bdedc8f161f377fe458bb62
@@ -59,9 +67,10 @@ RUN git clone --depth 1 --branch "${NV_CODEC_HEADERS_REF}" https://github.com/FF
     && rm -rf /tmp/ffmpeg /tmp/nvh
 
 COPY . /src
+COPY --from=webui /web/dist /src/web/dist
 RUN PKG_CONFIG_PATH=/opt/ffmpeg/lib/pkgconfig cmake -S /src -B /src/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_PREFIX_PATH="/opt/mxl;/tmp/mxl/build/vcpkg_installed/x64-linux" \
-        -DTTB_WITH_NMOS=ON -DNMOS_CPP_DIR=/opt/nmos-cpp/Development \
+        -DTTB_WITH_NMOS=ON -DNMOS_CPP_DIR=/opt/nmos-cpp/Development -DTTB_USE_PREBUILT_WEBUI=ON \
     && cmake --build /src/build -j"$(nproc)" \
     && /src/build/unit-tests
 

@@ -1,0 +1,7 @@
+# For the demo (docker/docker-compose.demo.yaml): Prometheus scrapes the bridge on the host network.
+global:
+  scrape_interval: 5s
+scrape_configs:
+  - job_name: mxl-talktome-bridge
+    static_configs:
+      - targets: ["127.0.0.1:8210"]

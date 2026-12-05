@@ -1,0 +1,15 @@
+# Scrapes /metrics of the Service in deploy/mxl-talktome-bridge.yaml (Prometheus Operator).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: mxl-talktome-bridge
+  labels:
+    app: mxl-talktome-bridge
+spec:
+  selector:
+    matchLabels:
+      app: mxl-talktome-bridge
+  endpoints:
+    - port: web
+      path: /metrics
+      interval: 5s

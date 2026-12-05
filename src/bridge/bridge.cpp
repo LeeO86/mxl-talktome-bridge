@@ -7,7 +7,10 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <fstream>
 #include <sstream>
+
+#include <unistd.h>
 
 namespace ttb
 {
@@ -17,6 +20,7 @@ constexpr int kConfigPollMs = 2000;
 constexpr int kStatusMs = 3000;
 constexpr int kMaxBackoffMs = 30'000;
 constexpr std::int64_t kDropWindowMs = 10 * 60 * 1000;
+constexpr std::int64_t kDropBurstMs = 5000;
 
 std::vector<int> versionParts(std::string const& text)
 {
@@ -280,6 +284,11 @@ void Bridge::sseDropped(std::string const& reason)
     std::string why;
     {
         std::lock_guard const lock(mu_);
+        // One TalkToMe restart ends every port's stream at once: drops within 5 s count as one.
+        if (!sseDrops_.empty() && now - sseDrops_.back() < kDropBurstMs && reason != "first_byte_timeout")
+        {
+            return;
+        }
         sseDrops_.push_back(now);
         while (!sseDrops_.empty() && now - sseDrops_.front() > kDropWindowMs)
         {
@@ -727,6 +736,38 @@ std::string Bridge::metricsText() const
         {
             statuses.push_back(port->status());
         }
+    }
+    {
+        // Process: resident memory and CPU time (from /proc/self), threads.
+        std::ifstream statm("/proc/self/statm");
+        long pages = 0;
+        long resident = 0;
+        statm >> pages >> resident;
+        std::ifstream statFile("/proc/self/stat");
+        std::string stat((std::istreambuf_iterator<char>(statFile)), std::istreambuf_iterator<char>());
+        double cpu = 0;
+        long threads = 0;
+        auto const close = stat.rfind(')');
+        if (close != std::string::npos)
+        {
+            std::istringstream fields(stat.substr(close + 2));
+            std::vector<std::string> f;
+            for (std::string x; fields >> x;)
+            {
+                f.push_back(x);
+            }
+            // Fields after "comm": state(0) … utime(11) stime(12) … num_threads(17).
+            if (f.size() > 17)
+            {
+                cpu = (std::stod(f[11]) + std::stod(f[12])) / static_cast<double>(::sysconf(_SC_CLK_TCK));
+                threads = std::stol(f[17]);
+            }
+        }
+        m << "# HELP " << p << "process_resident_memory_bytes Resident memory.\n# TYPE " << p << "process_resident_memory_bytes gauge\n";
+        m << p << "process_resident_memory_bytes " << resident * ::sysconf(_SC_PAGESIZE) << "\n";
+        m << "# HELP " << p << "process_cpu_seconds_total CPU time (user + system).\n# TYPE " << p << "process_cpu_seconds_total counter\n";
+        m << p << "process_cpu_seconds_total " << cpu << "\n";
+        m << "# TYPE " << p << "process_threads gauge\n" << p << "process_threads " << threads << "\n";
     }
     m << "# HELP " << p << "announced 1 while the bridge is announced to TalkToMe.\n# TYPE " << p << "announced gauge\n";
     m << p << "announced " << (announced_.load() ? 1 : 0) << "\n";

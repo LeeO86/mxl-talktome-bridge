@@ -1,0 +1,94 @@
+# Single-machine demo: an NMOS registration stand-in, TalkToMe, a tone writer, the bridge,
+# Prometheus and Grafana. Host networking so the default ports match. See README "Run a demo".
+
+services:
+  registry:
+    image: python:3.12-slim
+    network_mode: host
+    user: "1000:1000"
+    volumes:
+      - ../tests/integration/fake_registry.py:/fake_registry.py:ro
+    command: ["python3", "-I", "/fake_registry.py", "3210", "3211"]
+
+  talktome:
+    # TalkToMe's own image, pinned by digest (the version CI tests against).
+    image: ghcr.io/thepoison606/talktome:v1.6.9@sha256:8be0e0bf437179d01298d790fcc7ddbf53380c03122803e8310c360942d6b44f
+    network_mode: host
+    user: "1000:1000"
+    environment:
+      COMPANION_API_KEY: demo-api-key
+      TALKTOME_TLS_MODE: proxy
+      PORT: "8443"
+      HTTP_PORT: "off"
+      PUBLIC_IP: 127.0.0.1
+      TALKTOME_RTC_PORT_START: "40000"
+      TALKTOME_RTC_PORT_COUNT: "200"
+      MDNS_HOST: "off"
+    # /data needs exec: TalkToMe copies its native SQLite binding there at start.
+    tmpfs:
+      - /data:uid=1000,gid=1000,exec
+
+  # A tone burst at the start of every second into a demo flow (route it to channel 1 with IS-05).
+  writer:
+    image: ghcr.io/leeo86/mxl-talktome-bridge:1.0.0
+    network_mode: host
+    user: "1000:1000"
+    entrypoint: ["/usr/local/bin/ttb-flow-tool"]
+    command: ["write", "/dev/shm/mxl-demo/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "86400"]
+    volumes:
+      - /dev/shm:/dev/shm
+
+  # The bridge runs as uid 1000 and a new named volume is owned by root: this one-shot gives it to uid 1000.
+  config-owner:
+    image: ghcr.io/leeo86/mxl-talktome-bridge:1.0.0
+    user: "0:0"
+    entrypoint: ["chown", "1000:1000", "/config"]
+    volumes:
+      - bridge-config:/config
+
+  bridge:
+    image: ghcr.io/leeo86/mxl-talktome-bridge:1.0.0
+    network_mode: host
+    user: "1000:1000"
+    depends_on:
+      registry:
+        condition: service_started
+      talktome:
+        condition: service_started
+      config-owner:
+        condition: service_completed_successfully
+    environment:
+      NMOS_SEED: demo-talktome
+      NMOS_LABEL: TalkToMe bridge (demo)
+      NMOS_REGISTRY_ADDRESS: 127.0.0.1
+      NMOS_REGISTRY_PORT: "3210"
+      NMOS_DNS_SD: "false"
+      MXL_DOMAIN_SCAN_PATH: /dev/shm/mxl-demo
+      MXL_CLEANUP_ON_EXIT: "true"
+      TSL_ENABLE: "true"
+      TALKTOME_URL: http://127.0.0.1:8443
+      TALKTOME_API_KEY: demo-api-key
+      CHANNELS: "2"
+    volumes:
+      - /dev/shm:/dev/shm
+      - bridge-config:/config
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    network_mode: host
+    volumes:
+      - ../deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    network_mode: host
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_SERVER_HTTP_PORT: "3000"
+    volumes:
+      - ../deploy/grafana/mxl-talktome-bridge.json:/var/lib/grafana/dashboards/mxl-talktome-bridge.json:ro
+      - ../deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+
+volumes:
+  bridge-config:
