@@ -127,6 +127,28 @@ bool isAnnounceIpv4(std::string const& text)
     return value != 0 && first != 127;
 }
 
+std::string resolveIpv4(std::string const& host)
+{
+    in_addr literal{};
+    if (host.empty() || ::inet_pton(AF_INET, host.c_str(), &literal) == 1)
+    {
+        return host;
+    }
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    addrinfo* result = nullptr;
+    if (::getaddrinfo(host.c_str(), nullptr, &hints, &result) != 0 || result == nullptr)
+    {
+        return "";
+    }
+    char text[INET_ADDRSTRLEN] = {};
+    auto const* addr = reinterpret_cast<sockaddr_in const*>(result->ai_addr);
+    ::inet_ntop(AF_INET, &addr->sin_addr, text, sizeof(text));
+    ::freeaddrinfo(result);
+    return text;
+}
+
 bool udpBindAvailable(std::string const& address, int port, std::string* error)
 {
     int const fd = ::socket(AF_INET, SOCK_DGRAM, 0);

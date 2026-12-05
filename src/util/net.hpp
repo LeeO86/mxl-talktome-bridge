@@ -10,6 +10,9 @@ std::string hostname();
 std::string primaryIpv4();
 // Dotted IPv4 that can be announced: not 0.0.0.0 and not 127.0.0.0/8.
 bool isAnnounceIpv4(std::string const& text);
+// An IPv4 literal for `host`: the host itself when it is one, else its first IPv4 address from DNS;
+// "" when the name does not resolve. TalkToMe's media address can be a DNS name (its PUBLIC_IP).
+std::string resolveIpv4(std::string const& host);
 // Bind and release a UDP socket. Empty address means 0.0.0.0.
 bool udpBindAvailable(std::string const& address, int port, std::string* error);
 // HTTP/1.0 GET. Returns the status code, or -1 when the request does not complete.

@@ -1,6 +1,7 @@
 #include "ttm/api.hpp"
 
 #include "util/jsonutil.hpp"
+#include "util/logging.hpp"
 #include "util/net.hpp"
 #include "util/sha1.hpp"
 
@@ -11,6 +12,18 @@ namespace ttb
 {
 namespace
 {
+// The UDP sockets need an IPv4 literal; TalkToMe may announce its media address as a DNS name.
+std::string mediaAddress(std::string const& announced)
+{
+    auto const ip = resolveIpv4(announced);
+    if (ip.empty())
+    {
+        log::warn("talktome_media_address_unresolved", {{"address", announced}});
+        return announced;
+    }
+    return ip;
+}
+
 std::string urlEncode(std::string const& text)
 {
     std::string out;
@@ -235,7 +248,7 @@ ConsumerInfo parseConsumer(picojson::value const& value)
     c.producerId = json::fieldString(value, "producerId");
     if (auto const t = json::field(value, "transport"))
     {
-        c.ip = json::fieldString(*t, "ip");
+        c.ip = mediaAddress(json::fieldString(*t, "ip"));
         c.port = json::fieldInt(*t, "port", 0);
     }
     if (auto const rtp = json::field(value, "rtpParameters"))
@@ -528,7 +541,7 @@ ApiResult<SendTransport> TtmApi::plainSendTransport(std::string const& sessionId
     }
     auto const v = bodyOf(r);
     SendTransport t;
-    t.ip = json::fieldString(v, "ip");
+    t.ip = mediaAddress(json::fieldString(v, "ip"));
     t.port = json::fieldInt(v, "port", 0);
     t.payloadType = json::fieldInt(v, "payloadType", 100);
     t.ssrc = asU32(v, "ssrc");
@@ -607,7 +620,7 @@ ApiResult<SendTransport> TtmApi::videoSendTransport(std::string const& sessionId
     }
     auto const v = bodyOf(r);
     SendTransport t;
-    t.ip = json::fieldString(v, "ip");
+    t.ip = mediaAddress(json::fieldString(v, "ip"));
     t.port = json::fieldInt(v, "port", 0);
     t.payloadType = json::fieldInt(v, "payloadType", 102);
     t.ssrc = asU32(v, "ssrc");

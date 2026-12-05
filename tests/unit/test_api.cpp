@@ -1,5 +1,6 @@
 #include "ttm/api.hpp"
 #include "util/jsonutil.hpp"
+#include "util/net.hpp"
 
 #include <doctest/doctest.h>
 
@@ -70,4 +71,12 @@ TEST_CASE("events, producers and consumers")
     CHECK(c.port == 40123);
     CHECK(c.payloadType == 100);
     CHECK(c.ssrc == 3000000000U);
+}
+
+TEST_CASE("media address: IPv4 literal or DNS name")
+{
+    CHECK(resolveIpv4("203.0.113.5") == "203.0.113.5");
+    CHECK(resolveIpv4("localhost") == "127.0.0.1");
+    CHECK(resolveIpv4("") == "");
+    CHECK(resolveIpv4("no-such-host.invalid") == "");
 }

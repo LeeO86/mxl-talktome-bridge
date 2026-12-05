@@ -12,6 +12,10 @@ All notable changes to this project are documented here. The format follows
   engine. Now the engine removes only the port that is still registered under that id.
 - A feed's video source or "Allow Feed-Video" changed during a session was ignored until the next
   session. Now the bridge stops the video and starts it again with the new settings.
+- No RTP at all (audio and video) when TalkToMe announces its media address as a DNS name (its
+  `PUBLIC_IP` set to a host name): the UDP sockets took only IPv4 literals and every send failed
+  silently. The bridge now resolves the name once per transport (warning
+  `talktome_media_address_unresolved` when it cannot).
 
 ## [1.0.0] - 2026-12-05
 

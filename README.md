@@ -323,6 +323,7 @@ docker build --target build -f docker/Dockerfile -t ttb-build .   # compile + un
 docker build -f docker/Dockerfile -t mxl-talktome-bridge:dev .     # runtime image
 tests/integration/lifecycle.sh mxl-talktome-bridge:dev             # §9 test 8
 tests/integration/talktome.sh mxl-talktome-bridge:dev              # §9 tests 1–4, 6, 7 (5 with NETEM=1)
+TTM_PUBLIC_IP=ttb-it-talktome tests/integration/talktome.sh mxl-talktome-bridge:dev  # same, TalkToMe announces a DNS name
 ```
 
 The image builds the web UI (Vue 3, Vite, `web/`) in a Node stage, MXL, nmos-cpp and a small LGPL
