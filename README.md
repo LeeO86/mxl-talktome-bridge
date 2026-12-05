@@ -280,7 +280,8 @@ docker compose -f docker/docker-compose.demo.yaml up
 
 The demo starts a registration stand-in, TalkToMe 1.6.9, a tone writer (a burst at the start of
 every second), the bridge with two channels, Prometheus (`:9090`) and Grafana (`:3000`, dashboard
-"MXL TalkToMe Bridge"). Then:
+"MXL TalkToMe Bridge"). Nothing runs as root; the bridge keeps no state between runs (`/config` is a
+tmpfs). Then:
 
 1. Open TalkToMe's admin at `http://127.0.0.1:8443/` (user `admin`, password `talktom3`, change it
    when asked). Create two users, for example `alpha` and `bravo`, and a conference `crew`; make both

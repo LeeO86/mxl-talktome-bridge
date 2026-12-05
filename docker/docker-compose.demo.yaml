@@ -38,14 +38,6 @@ services:
     volumes:
       - /dev/shm:/dev/shm
 
-  # The bridge runs as uid 1000 and a new named volume is owned by root: this one-shot gives it to uid 1000.
-  config-owner:
-    image: ghcr.io/leeo86/mxl-talktome-bridge:1.0.0
-    user: "0:0"
-    entrypoint: ["chown", "1000:1000", "/config"]
-    volumes:
-      - bridge-config:/config
-
   bridge:
     image: ghcr.io/leeo86/mxl-talktome-bridge:1.0.0
     network_mode: host
@@ -55,8 +47,6 @@ services:
         condition: service_started
       talktome:
         condition: service_started
-      config-owner:
-        condition: service_completed_successfully
     environment:
       NMOS_SEED: demo-talktome
       NMOS_LABEL: TalkToMe bridge (demo)
@@ -71,7 +61,9 @@ services:
       CHANNELS: "2"
     volumes:
       - /dev/shm:/dev/shm
-      - bridge-config:/config
+    # The demo keeps no state between runs: /config is a tmpfs owned by the bridge's uid 1000.
+    tmpfs:
+      - /config:uid=1000,gid=1000
 
   prometheus:
     image: prom/prometheus:v2.55.1
@@ -89,6 +81,3 @@ services:
     volumes:
       - ../deploy/grafana/mxl-talktome-bridge.json:/var/lib/grafana/dashboards/mxl-talktome-bridge.json:ro
       - ../deploy/grafana/provisioning:/etc/grafana/provisioning:ro
-
-volumes:
-  bridge-config:
