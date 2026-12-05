@@ -50,6 +50,17 @@ done
 BRIDGE_ID=$($CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/status" | json 'd["bridge_id"]')
 log "bridge announced as $BRIDGE_ID"
 
+measure() { # measure FLOW SECONDS: tone bursts on a flow of the bridge's output domain; fails loudly
+  local out code=0
+  out=$(docker exec "$BRIDGE" ttb-flow-tool measure "/Volumes/mxl/$OUT_DOMAIN" "$1" "$2" 2>&1) || code=$?
+  if [ "$code" -ne 0 ]; then
+    log "measure $1 failed (exit $code): $out" >&2
+    docker ps -a --filter "name=$BRIDGE" --format '{{.Names}} {{.Status}}' >&2
+    return 1
+  fi
+  echo "$out"
+}
+
 endpoint() { # endpoint USER CHANNEL MODE
   ttm PUT "/users/$1/bridge-endpoint" "{\"enabled\":true,\"bridgeDevice\":\"$BRIDGE_ID\",\"inputDevice\":\"mxl:$2:in\",\"inputLeftChannel\":1,\"inputRightChannel\":2,\"outputDevice\":\"mxl:$2:out\",\"outputLeftChannel\":1,\"outputRightChannel\":2,\"triggerMode\":\"$3\",\"triggerTargets\":[{\"type\":\"conference\",\"id\":$CREW}],\"triggerThresholdDb\":-45}"
 }
@@ -74,7 +85,7 @@ $CURL -s -X PATCH -H "Content-Type: application/json" \
 OUT_DOMAIN=$($CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/nmos" | json 'd["domain_id"]')
 RET2=$($CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/status" | json '[c["return_flow_id"] for c in d["channels"] if c["number"]==2][0]')
 sleep 4
-RESULT=$(docker exec "$BRIDGE" ttb-flow-tool measure "/Volumes/mxl/$OUT_DOMAIN" "$RET2" 20)
+RESULT=$(measure "$RET2" 20) || fail "measure"
 log "test 1 (alpha -> crew -> bravo): $RESULT"
 BURSTS=$(echo "$RESULT" | json 'd["bursts"]')
 MEDIAN=$(echo "$RESULT" | json 'd["median_delay_ms"]')
@@ -85,7 +96,7 @@ python3 -I -c "import sys; sys.exit(0 if 0 <= $MEDIAN <= 150 else 1)" || fail "t
 
 # Test 2: mix-minus: alpha does not hear itself (channel 1's return stays quiet).
 RET1=$($CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/status" | json '[c["return_flow_id"] for c in d["channels"] if c["number"]==1][0]')
-SELF=$(docker exec "$BRIDGE" ttb-flow-tool measure "/Volumes/mxl/$OUT_DOMAIN" "$RET1" 5)
+SELF=$(measure "$RET1" 5) || fail "measure"
 log "test 2 (alpha's own return): $SELF"
 [ "$(echo "$SELF" | json 'd["bursts"]')" -eq 0 ] || fail "test 2: alpha hears itself"
 
@@ -115,7 +126,7 @@ log "test 3: external trigger press/release ok"
 # return kept running.
 IDS_BEFORE=$($CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/nmos" | json 'sorted(r["id"] for r in d["resources"])')
 docker restart "$TTM" >/dev/null
-DURING=$(docker exec "$BRIDGE" ttb-flow-tool measure "/Volumes/mxl/$OUT_DOMAIN" "$RET2" 6)
+DURING=$(measure "$RET2" 6) || fail "measure"
 log "test 4 (return while TalkToMe restarts): $DURING"
 [ "$(echo "$DURING" | json 'd["missing_blocks"]')" -eq 0 ] || fail "test 4: the return flow stalled"
 log "test 4: TalkToMe is back; the users exist again only in its data (tmpfs): re-seed"
@@ -136,7 +147,7 @@ done
 [ "$($CURL -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$WEB_HOST/readyz")" = 200 ] || { docker logs "$BRIDGE" | tail -30; fail "test 4: bridge not ready after the restart"; }
 IDS_AFTER=$($CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/nmos" | json 'sorted(r["id"] for r in d["resources"])')
 [ "$IDS_BEFORE" = "$IDS_AFTER" ] || fail "test 4: NMOS ids changed"
-AGAIN=$(docker exec "$BRIDGE" ttb-flow-tool measure "/Volumes/mxl/$OUT_DOMAIN" "$RET2" 8)
+AGAIN=$(measure "$RET2" 8) || fail "measure"
 log "test 4 (audio after the restart): $AGAIN"
 [ "$(echo "$AGAIN" | json 'd["bursts"]')" -ge 6 ] || fail "test 4: no audio after the restart"
 
@@ -146,7 +157,7 @@ if [ "${NETEM:-0}" = 1 ]; then
   docker run --rm --network "container:$TTM" --cap-add NET_ADMIN "${NETEM_IMAGE:-alpine:3.20}" sh -c \
     "apk add -q iproute2-tc >/dev/null && tc qdisc add dev eth0 root netem loss 2% delay 25ms 25ms distribution normal"
   sleep 3
-  LOSSY=$(docker exec "$BRIDGE" ttb-flow-tool measure "/Volumes/mxl/$OUT_DOMAIN" "$RET2" 20)
+  LOSSY=$(measure "$RET2" 20) || fail "measure"
   log "test 5 (2 % loss, 50 ms jitter): $LOSSY"
   docker run --rm --network "container:$TTM" --cap-add NET_ADMIN "${NETEM_IMAGE:-alpine:3.20}" sh -c "apk add -q iproute2-tc >/dev/null && tc qdisc del dev eth0 root"
   [ "$(echo "$LOSSY" | json 'd["missing_blocks"]')" -eq 0 ] || fail "test 5: the return flow stalled"
