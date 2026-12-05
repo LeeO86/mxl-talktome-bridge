@@ -1,0 +1,424 @@
+#include "config/config.hpp"
+
+#include "util/jsonutil.hpp"
+#include "util/net.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <sstream>
+
+extern char** environ;
+
+namespace ttb
+{
+namespace
+{
+std::string get(EnvLookup const& env, std::string const& key, std::string const& fallback = {})
+{
+    auto const it = env.find(key);
+    return it == env.end() || it->second.empty() ? fallback : it->second;
+}
+
+std::string lower(std::string text)
+{
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return text;
+}
+
+std::string trim(std::string const& text)
+{
+    auto const b = text.find_first_not_of(" \t\r\n");
+    if (b == std::string::npos)
+    {
+        return {};
+    }
+    auto const e = text.find_last_not_of(" \t\r\n");
+    return text.substr(b, e - b + 1);
+}
+
+// An integer setting in [lo, hi]; a bad value is reported and the fallback kept.
+int intVar(EnvLookup const& env, std::string const& key, int fallback, int lo, int hi, ConfigError& error)
+{
+    auto const text = get(env, key);
+    if (text.empty())
+    {
+        return fallback;
+    }
+    try
+    {
+        std::size_t used = 0;
+        long const value = std::stol(text, &used);
+        if (used == text.size() && value >= lo && value <= hi)
+        {
+            return static_cast<int>(value);
+        }
+    }
+    catch (...)
+    {
+    }
+    error.messages.push_back(key + ": must be an integer from " + std::to_string(lo) + " to " + std::to_string(hi) + " (got \"" + text + "\")");
+    return fallback;
+}
+
+bool boolVar(EnvLookup const& env, std::string const& key, bool fallback, ConfigError& error)
+{
+    auto const text = lower(get(env, key));
+    if (text.empty())
+    {
+        return fallback;
+    }
+    if (text == "true" || text == "1" || text == "yes" || text == "on")
+    {
+        return true;
+    }
+    if (text == "false" || text == "0" || text == "no" || text == "off")
+    {
+        return false;
+    }
+    error.messages.push_back(key + ": must be true or false (got \"" + text + "\")");
+    return fallback;
+}
+
+// MXL_HISTORY_DURATION: milliseconds, or a number with ms/s.
+std::int64_t durationNs(EnvLookup const& env, std::string const& key, std::int64_t fallback, ConfigError& error)
+{
+    auto const text = lower(get(env, key));
+    if (text.empty())
+    {
+        return fallback;
+    }
+    try
+    {
+        std::size_t used = 0;
+        double const value = std::stod(text, &used);
+        auto const unit = trim(text.substr(used));
+        double scale = 1e6; // ms
+        if (unit == "s")
+        {
+            scale = 1e9;
+        }
+        else if (!unit.empty() && unit != "ms")
+        {
+            throw std::invalid_argument(unit);
+        }
+        if (value > 0)
+        {
+            return static_cast<std::int64_t>(value * scale);
+        }
+    }
+    catch (...)
+    {
+    }
+    error.messages.push_back(key + ": must be a positive duration in ms (or with an s suffix) (got \"" + text + "\")");
+    return fallback;
+}
+
+std::string readSecretFile(std::string const& path, ConfigError& error)
+{
+    std::ifstream in(path);
+    if (!in)
+    {
+        error.messages.push_back("TALKTOME_API_KEY_FILE: cannot read " + path);
+        return {};
+    }
+    std::stringstream buffer;
+    buffer << in.rdbuf();
+    return trim(buffer.str());
+}
+} // namespace
+
+std::string ConfigError::text() const
+{
+    std::string out;
+    for (auto const& message : messages)
+    {
+        out += (out.empty() ? "" : "; ") + message;
+    }
+    return out;
+}
+
+EnvLookup processEnv()
+{
+    EnvLookup env;
+    for (char** p = environ; p != nullptr && *p != nullptr; ++p)
+    {
+        std::string const entry(*p);
+        auto const eq = entry.find('=');
+        if (eq != std::string::npos)
+        {
+            env[entry.substr(0, eq)] = entry.substr(eq + 1);
+        }
+    }
+    return env;
+}
+
+char const* toName(EventsMode mode)
+{
+    switch (mode)
+    {
+    case EventsMode::Sse:
+        return "sse";
+    case EventsMode::Poll:
+        return "poll";
+    case EventsMode::Auto:
+        break;
+    }
+    return "auto";
+}
+
+char const* toName(NoInputMode mode)
+{
+    return mode == NoInputMode::Pause ? "pause" : "silence";
+}
+
+EnvConfig parseEnv(EnvLookup const& env, ConfigError& error)
+{
+    EnvConfig c;
+    c.webPort = intVar(env, "WEB_PORT", c.webPort, 1, 65535, error);
+    c.nmosPort = intVar(env, "NMOS_PORT", c.nmosPort, 1, 65534, error);
+    c.nmosHostAddress = get(env, "NMOS_HOST_ADDRESS");
+    if (!c.nmosHostAddress.empty() && !isAnnounceIpv4(c.nmosHostAddress))
+    {
+        error.messages.push_back("NMOS_HOST_ADDRESS: must be an IPv4 address that can be announced (got \"" + c.nmosHostAddress + "\")");
+    }
+    if (c.nmosHostAddress.empty())
+    {
+        c.nmosHostAddress = primaryIpv4();
+    }
+    c.nmosLabel = get(env, "NMOS_LABEL");
+    c.nmosSeed = get(env, "NMOS_SEED", hostname() + "-talktome-bridge");
+    c.nmosTags = get(env, "NMOS_TAGS", "{}");
+    {
+        std::string err;
+        auto const tags = json::parse(c.nmosTags, &err);
+        if (!err.empty() || !json::isObject(tags))
+        {
+            error.messages.push_back("NMOS_TAGS: must be a JSON object of tag name to string array");
+        }
+    }
+    c.nmosRegistryAddress = get(env, "NMOS_REGISTRY_ADDRESS");
+    c.nmosRegistryPort = intVar(env, "NMOS_REGISTRY_PORT", 0, 0, 65535, error);
+    c.nmosQueryAddress = get(env, "NMOS_QUERY_ADDRESS", c.nmosRegistryAddress);
+    c.nmosQueryPort = intVar(env, "NMOS_QUERY_PORT", c.nmosRegistryPort == 0 ? 0 : c.nmosRegistryPort + 1, 0, 65535, error);
+    c.nmosDnsSd = boolVar(env, "NMOS_DNS_SD", false, error);
+
+    c.mxlDomainScanPath = get(env, "MXL_DOMAIN_SCAN_PATH", c.mxlDomainScanPath);
+    c.mxlOutputDomainId = get(env, "MXL_OUTPUT_DOMAIN_ID");
+    c.mxlOutputDomainDir = get(env, "MXL_OUTPUT_DOMAIN_DIR");
+    c.mxlHistoryNs = durationNs(env, "MXL_HISTORY_DURATION", c.mxlHistoryNs, error);
+    c.mxlCleanupOnExit = boolVar(env, "MXL_CLEANUP_ON_EXIT", false, error);
+    c.shutdownTimeoutS = intVar(env, "SHUTDOWN_TIMEOUT_S", c.shutdownTimeoutS, 1, 600, error);
+
+    c.tslEnable = boolVar(env, "TSL_ENABLE", false, error);
+    c.tslUdpPort = intVar(env, "TSL_UDP_PORT", c.tslUdpPort, 1, 65535, error);
+    c.tslTcpPort = intVar(env, "TSL_TCP_PORT", c.tslTcpPort, 1, 65535, error);
+
+    c.configDir = get(env, "CONFIG_DIR", c.configDir);
+    c.logLevel = lower(get(env, "LOG_LEVEL", c.logLevel));
+
+    c.talktomeUrl = get(env, "TALKTOME_URL");
+    while (!c.talktomeUrl.empty() && c.talktomeUrl.back() == '/')
+    {
+        c.talktomeUrl.pop_back();
+    }
+    if (!c.talktomeUrl.empty() && c.talktomeUrl.rfind("http://", 0) != 0 && c.talktomeUrl.rfind("https://", 0) != 0)
+    {
+        error.messages.push_back("TALKTOME_URL: must start with http:// or https://");
+    }
+    auto const keyFile = get(env, "TALKTOME_API_KEY_FILE");
+    c.talktomeApiKey = keyFile.empty() ? trim(get(env, "TALKTOME_API_KEY")) : readSecretFile(keyFile, error);
+    c.talktomeCaFile = get(env, "TALKTOME_CA_FILE");
+    c.talktomeTlsVerify = boolVar(env, "TALKTOME_TLS_VERIFY", true, error);
+    auto const events = lower(get(env, "TALKTOME_EVENTS", "auto"));
+    if (events == "auto")
+    {
+        c.eventsMode = EventsMode::Auto;
+    }
+    else if (events == "sse")
+    {
+        c.eventsMode = EventsMode::Sse;
+    }
+    else if (events == "poll")
+    {
+        c.eventsMode = EventsMode::Poll;
+    }
+    else
+    {
+        error.messages.push_back("TALKTOME_EVENTS: must be auto, sse or poll (got \"" + events + "\")");
+    }
+    c.pollMs = intVar(env, "TALKTOME_POLL_MS", c.pollMs, 50, 5000, error);
+    c.rtpPortMin = intVar(env, "RTP_PORT_MIN", c.rtpPortMin, 1024, 65535, error);
+    c.rtpPortMax = intVar(env, "RTP_PORT_MAX", c.rtpPortMax, 1024, 65535, error);
+    if (c.rtpPortMax < c.rtpPortMin)
+    {
+        error.messages.push_back("RTP_PORT_MAX: must not be below RTP_PORT_MIN");
+    }
+    c.bridgeName = get(env, "BRIDGE_NAME", c.nmosLabel.empty() ? "mxl-talktome-bridge" : c.nmosLabel);
+
+    c.channels = intVar(env, "CHANNELS", c.channels, 1, 64, error);
+    c.opusFrameMs = intVar(env, "OPUS_FRAME_MS", c.opusFrameMs, 10, 20, error);
+    if (c.opusFrameMs != 10 && c.opusFrameMs != 20)
+    {
+        error.messages.push_back("OPUS_FRAME_MS: must be 10 or 20");
+        c.opusFrameMs = 20;
+    }
+    c.opusBitrate = intVar(env, "OPUS_BITRATE", c.opusBitrate, 16000, 510000, error);
+    c.talkReadOffsetMs = intVar(env, "TALK_READ_OFFSET_MS", c.talkReadOffsetMs, 10, 500, error);
+    c.videoEncoder = lower(get(env, "VIDEO_ENCODER", c.videoEncoder));
+    if (c.videoEncoder != "auto" && c.videoEncoder != "nvenc" && c.videoEncoder != "cpu")
+    {
+        error.messages.push_back("VIDEO_ENCODER: must be auto, nvenc or cpu");
+    }
+    c.videoBitrateKbps = intVar(env, "VIDEO_BITRATE_KBPS", c.videoBitrateKbps, 300, 8000, error);
+
+    // Unique ports: web, NMOS (+1 for its WebSocket), and TSL when on.
+    std::map<int, std::string> tcp{{c.webPort, "WEB_PORT"}};
+    auto addTcp = [&](int port, std::string const& name) {
+        auto const [it, inserted] = tcp.emplace(port, name);
+        if (!inserted)
+        {
+            error.messages.push_back(name + ": port " + std::to_string(port) + " is also " + it->second);
+        }
+    };
+    addTcp(c.nmosPort, "NMOS_PORT");
+    addTcp(c.nmosPort + 1, "NMOS_PORT + 1 (WebSocket)");
+    if (c.tslEnable)
+    {
+        addTcp(c.tslTcpPort, "TSL_TCP_PORT");
+        if (c.tslUdpPort >= c.rtpPortMin && c.tslUdpPort <= c.rtpPortMax)
+        {
+            error.messages.push_back("TSL_UDP_PORT: inside the RTP receive port pool");
+        }
+    }
+    return c;
+}
+
+void normalizeChannels(BridgeSettings& settings, int channels)
+{
+    std::vector<ChannelSettings> out;
+    for (int n = 1; n <= channels; ++n)
+    {
+        auto const it = std::find_if(settings.channels.begin(), settings.channels.end(), [n](ChannelSettings const& c) { return c.number == n; });
+        ChannelSettings channel = it == settings.channels.end() ? ChannelSettings{} : *it;
+        channel.number = n;
+        out.push_back(channel);
+    }
+    settings.channels = std::move(out);
+}
+
+BridgeSettings parseSettings(std::string const& text, int channels, ConfigError& error)
+{
+    BridgeSettings s;
+    if (!text.empty())
+    {
+        std::string err;
+        auto const root = json::parse(text, &err);
+        if (!err.empty() || !json::isObject(root))
+        {
+            error.messages.push_back("bridge.json: not a JSON object" + (err.empty() ? std::string() : " (" + err + ")"));
+        }
+        else
+        {
+            s.bridgeId = json::fieldString(root, "bridge_id");
+            s.excludeOwnPorts = json::fieldBool(root, "exclude_own_ports", false);
+            if (auto const list = json::field(root, "channels"); list && list->is<picojson::array>())
+            {
+                for (auto const& item : list->get<picojson::array>())
+                {
+                    ChannelSettings c;
+                    c.number = json::fieldInt(item, "number", 0);
+                    c.label = json::fieldString(item, "label");
+                    auto picks = json::fieldIntList(item, "audio_channels");
+                    if (!picks.empty())
+                    {
+                        c.audioChannels = picks;
+                    }
+                    auto const mode = json::fieldString(item, "no_input", "silence");
+                    c.noInput = mode == "pause" ? NoInputMode::Pause : NoInputMode::Silence;
+                    c.audioDomainId = json::fieldString(item, "audio_domain_id");
+                    c.audioFlowId = json::fieldString(item, "audio_flow_id");
+                    c.videoDomainId = json::fieldString(item, "video_domain_id");
+                    c.videoFlowId = json::fieldString(item, "video_flow_id");
+                    if (c.number < 1)
+                    {
+                        error.messages.push_back("bridge.json: channels[].number must be 1 or more");
+                        continue;
+                    }
+                    if (c.audioChannels.size() > 2 || std::any_of(c.audioChannels.begin(), c.audioChannels.end(), [](int v) { return v < 1 || v > 64; }))
+                    {
+                        error.messages.push_back("bridge.json: channel " + std::to_string(c.number) + " audio_channels must be one or two indices from 1 to 64");
+                        c.audioChannels = {1, 2};
+                    }
+                    if (mode != "pause" && mode != "silence")
+                    {
+                        error.messages.push_back("bridge.json: channel " + std::to_string(c.number) + " no_input must be silence or pause");
+                    }
+                    s.channels.push_back(c);
+                }
+            }
+            if (auto const tally = json::field(root, "tally"); tally && json::isObject(*tally))
+            {
+                s.tallyProductionId = json::fieldInt(*tally, "production_id", 0);
+                if (auto const maps = json::field(*tally, "mappings"); maps && maps->is<picojson::array>())
+                {
+                    for (auto const& item : maps->get<picojson::array>())
+                    {
+                        TallyMapping m;
+                        m.index = json::fieldInt(item, "index", -1);
+                        m.user = trim(json::fieldString(item, "user"));
+                        if (m.index < 0 || m.index > 65534 || m.user.empty())
+                        {
+                            error.messages.push_back("bridge.json: tally mappings need an index from 0 to 65534 and a user login name");
+                            continue;
+                        }
+                        s.tally.push_back(m);
+                    }
+                }
+                if (s.tallyProductionId < 0)
+                {
+                    error.messages.push_back("bridge.json: tally.production_id must be 0 (primary) or a production id");
+                    s.tallyProductionId = 0;
+                }
+            }
+        }
+    }
+    normalizeChannels(s, channels);
+    return s;
+}
+
+std::string settingsJson(BridgeSettings const& s)
+{
+    picojson::object root;
+    root["bridge_id"] = picojson::value(s.bridgeId);
+    root["exclude_own_ports"] = picojson::value(s.excludeOwnPorts);
+    picojson::array channels;
+    for (auto const& c : s.channels)
+    {
+        picojson::object o;
+        o["number"] = picojson::value(static_cast<double>(c.number));
+        o["label"] = picojson::value(c.label);
+        o["audio_channels"] = json::intList(c.audioChannels);
+        o["no_input"] = picojson::value(std::string(toName(c.noInput)));
+        o["audio_domain_id"] = picojson::value(c.audioDomainId);
+        o["audio_flow_id"] = picojson::value(c.audioFlowId);
+        o["video_domain_id"] = picojson::value(c.videoDomainId);
+        o["video_flow_id"] = picojson::value(c.videoFlowId);
+        channels.emplace_back(o);
+    }
+    root["channels"] = picojson::value(channels);
+    picojson::object tally;
+    tally["production_id"] = picojson::value(static_cast<double>(s.tallyProductionId));
+    picojson::array maps;
+    for (auto const& m : s.tally)
+    {
+        picojson::object o;
+        o["index"] = picojson::value(static_cast<double>(m.index));
+        o["user"] = picojson::value(m.user);
+        maps.emplace_back(o);
+    }
+    tally["mappings"] = picojson::value(maps);
+    root["tally"] = picojson::value(tally);
+    return picojson::value(root).serialize(true);
+}
+} // namespace ttb

@@ -1,0 +1,102 @@
+# Example Kubernetes deployment (SPECIFICATION.md §11.4): pod network, the platform's standard env,
+# probes on /livez and /readyz, the MXL root as hostPath, a writable /config, uid 1000, no hostIPC.
+# Replace the <…> values. The TalkToMe API key comes from a Secret (TALKTOME_API_KEY_FILE).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: mxl-talktome-bridge-talktome
+type: Opaque
+stringData:
+  api-key: "<TalkToMe companion API key>"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mxl-talktome-bridge-config
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 64Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mxl-talktome-bridge
+  labels:
+    app: mxl-talktome-bridge
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: mxl-talktome-bridge
+  template:
+    metadata:
+      labels:
+        app: mxl-talktome-bridge
+    spec:
+      terminationGracePeriodSeconds: 20 # > SHUTDOWN_TIMEOUT_S
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: bridge
+          image: ghcr.io/leeo86/mxl-talktome-bridge:1.0.0
+          ports:
+            - { name: web, containerPort: 8210 }
+            - { name: nmos, containerPort: 3310 }
+            - { name: nmos-ws, containerPort: 3311 }
+            - { name: tsl-udp, containerPort: 8930, protocol: UDP }
+            - { name: tsl-tcp, containerPort: 8931 }
+          env:
+            - { name: WEB_PORT, value: "8210" }
+            - { name: NMOS_PORT, value: "3310" }
+            - name: NMOS_HOST_ADDRESS
+              valueFrom: { fieldRef: { fieldPath: status.podIP } }
+            - { name: NMOS_SEED, value: "<production>-talktome" }
+            - { name: NMOS_LABEL, value: "TalkToMe bridge" }
+            - { name: NMOS_TAGS, value: '{"urn:x-platform:production":["<production>"]}' }
+            - { name: NMOS_REGISTRY_ADDRESS, value: "<registry IP>" }
+            - { name: NMOS_REGISTRY_PORT, value: "<registration port>" }
+            - { name: NMOS_QUERY_ADDRESS, value: "<registry IP>" }
+            - { name: NMOS_QUERY_PORT, value: "<query port>" }
+            - { name: NMOS_DNS_SD, value: "false" }
+            - { name: MXL_DOMAIN_SCAN_PATH, value: /Volumes/mxl }
+            - { name: MXL_OUTPUT_DOMAIN_DIR, value: "/Volumes/mxl/<domain id>" }
+            - { name: MXL_OUTPUT_DOMAIN_ID, value: "<domain id>" }
+            - { name: MXL_CLEANUP_ON_EXIT, value: "true" }
+            - { name: SHUTDOWN_TIMEOUT_S, value: "10" }
+            - { name: TSL_ENABLE, value: "true" }
+            - { name: TSL_UDP_PORT, value: "8930" }
+            - { name: TSL_TCP_PORT, value: "8931" }
+            - { name: CONFIG_DIR, value: /config }
+            - { name: TALKTOME_URL, value: "https://<talktome host>" }
+            - { name: TALKTOME_API_KEY_FILE, value: /secrets/talktome/api-key }
+            - { name: CHANNELS, value: "4" }
+            # Behind a proxy: HTTPS_PROXY / NO_PROXY and, for a TLS-intercepting proxy, TALKTOME_CA_FILE.
+          volumeMounts:
+            - { name: mxl, mountPath: /Volumes/mxl }
+            - { name: config, mountPath: /config }
+            - { name: talktome, mountPath: /secrets/talktome, readOnly: true }
+          livenessProbe:
+            httpGet: { path: /livez, port: web }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /readyz, port: web }
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 500m, memory: 256Mi }
+            limits: { memory: 1Gi }
+      volumes:
+        - name: mxl
+          hostPath: { path: /Volumes/mxl, type: Directory }
+        - name: config
+          persistentVolumeClaim: { claimName: mxl-talktome-bridge-config }
+        - name: talktome
+          secret: { secretName: mxl-talktome-bridge-talktome, defaultMode: 0440 } # group-readable: fsGroup 1000

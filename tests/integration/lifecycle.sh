@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Platform lifecycle (SPECIFICATION.md §9 test 8, §11.4): start -> ready (announced, registered) ->
+# SIGTERM -> exit 143, node deregistered, own MXL domain removed, nothing left behind.
+#   tests/integration/lifecycle.sh <bridge image>
+set -euo pipefail
+IMAGE=${1:?bridge image}
+cd "$(dirname "$0")"
+. ./lib.sh
+REG=ttb-lc-registry
+TTM=ttb-lc-talktome
+BRIDGE=ttb-lc-bridge
+VOL=ttb-lc-mxl
+REG_IP=172.30.77.20
+BRIDGE_IP=172.30.77.30
+QUERY_HOST=${QUERY_HOST:-13211}
+PY_IMAGE=${PY_IMAGE:-python:3.12-slim}
+cleanup() {
+  docker rm -f "$BRIDGE" "$TTM" "$REG" >/dev/null 2>&1 || true
+  docker volume rm "$VOL" >/dev/null 2>&1 || true
+  docker network rm "$NET" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+docker network create --subnet "$SUBNET" "$NET" >/dev/null 2>&1 || true
+# A tmpfs volume, so the domain can be checked after the bridge has exited.
+docker volume create --driver local --opt type=tmpfs --opt device=tmpfs --opt o=size=256m,uid=1000,gid=1000 "$VOL" >/dev/null
+
+log "start the fake registry and TalkToMe"
+docker run -d --name "$REG" --network "$NET" --ip "$REG_IP" --user 1000:1000 -p "127.0.0.1:$QUERY_HOST:3211" \
+  -v "$PWD/fake_registry.py:/fake_registry.py:ro" "$PY_IMAGE" python3 -I /fake_registry.py 3210 3211 >/dev/null
+start_talktome "$TTM"
+
+log "start the bridge"
+docker run -d --name "$BRIDGE" --network "$NET" --ip "$BRIDGE_IP" --user 1000:1000 --stop-timeout 20 \
+  -v "$VOL:/Volumes/mxl" --tmpfs /config:uid=1000,gid=1000 -p "127.0.0.1:$WEB_HOST:8210" \
+  -e NMOS_HOST_ADDRESS="$BRIDGE_IP" -e NMOS_SEED=lifecycle-test -e NMOS_REGISTRY_ADDRESS="$REG_IP" -e NMOS_REGISTRY_PORT=3210 \
+  -e NMOS_QUERY_ADDRESS="$REG_IP" -e NMOS_QUERY_PORT=3211 -e NMOS_DNS_SD=false -e MXL_CLEANUP_ON_EXIT=true -e SHUTDOWN_TIMEOUT_S=10 \
+  -e TALKTOME_URL="http://$TTM_IP:8443" -e TALKTOME_API_KEY="$API_KEY" "$IMAGE" >/dev/null
+for _ in $(seq 60); do
+  [ "$($CURL -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$WEB_HOST/readyz")" = 200 ] && break
+  sleep 0.5
+done
+[ "$($CURL -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$WEB_HOST/readyz")" = 200 ] || { docker logs "$BRIDGE" | tail -20; fail "not ready"; }
+NODE=$($CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/nmos" | json 'd["node_id"]')
+DOMAIN=$($CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/nmos" | json 'd["domain_id"]')
+HREF=$($CURL -s "http://127.0.0.1:$QUERY_HOST/x-nmos/query/v1.3/nodes/$NODE" | json 'd["href"]')
+log "ready: node $NODE registered (href $HREF), domain $DOMAIN"
+case "$HREF" in "http://$BRIDGE_IP:"*) ;; *) fail "the node href is not the pod IP: $HREF" ;; esac
+docker run --rm --user 1000:1000 --entrypoint /bin/ls -v "$VOL:/mxl" "$IMAGE" "/mxl/$DOMAIN" >/dev/null || fail "own domain missing while running"
+
+log "SIGTERM"
+docker stop -t 20 "$BRIDGE" >/dev/null
+CODE=$(docker inspect -f '{{.State.ExitCode}}' "$BRIDGE")
+[ "$CODE" = 143 ] || { docker logs "$BRIDGE" | tail -20; fail "exit code $CODE, expected 143"; }
+STATUS=$($CURL -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$QUERY_HOST/x-nmos/query/v1.3/nodes/$NODE")
+[ "$STATUS" = 404 ] || fail "node still registered after SIGTERM ($STATUS)"
+LEFT=$(docker run --rm --user 1000:1000 --entrypoint /bin/sh -v "$VOL:/mxl" "$IMAGE" -c 'ls -A /mxl')
+[ -z "$LEFT" ] || fail "left behind in the MXL root: $LEFT"
+docker logs "$BRIDGE" 2>&1 | grep -q '"event":"stopped"' || fail "no clean stop in the log"
+log "PASS: exit 143, deregistered, domain removed"

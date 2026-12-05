@@ -1,0 +1,215 @@
+// Test helper for the acceptance tests (SPECIFICATION.md §9): writes tone bursts into an MXL audio
+// flow, or measures them on another flow.
+//
+//   ttb-flow-tool write <domain dir> <flow id> <seconds> [hz]
+//     Writes 48 kHz stereo float32: a tone during the first 300 ms of every TAI second, silence
+//     otherwise. Creates the domain and the flow if needed.
+//   ttb-flow-tool write-video <domain dir> <flow id> <seconds>
+//     Writes 1080p50 v210: grey with a white bar that moves one step per frame.
+//   ttb-flow-tool measure <domain dir> <flow id> <seconds> [threshold dBFS]
+//     Reads the flow in 10 ms blocks for <seconds> and prints one JSON line: the seconds in which a
+//     burst arrived, the median and max delay of its onset after the second boundary, the
+//     longest gap in the flow, and the RMS level outside the bursts.
+#include "mxl/domain.hpp"
+#include "util/net.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace ttb;
+
+namespace
+{
+Rate const kRate{48000, 1};
+constexpr int kBlock = 480;
+
+void sleepUntilIndex(std::uint64_t index)
+{
+    auto const target = grainTimeNs(kRate, index);
+    auto const now = taiNowNs();
+    if (target > now)
+    {
+        std::this_thread::sleep_for(std::chrono::nanoseconds(target - now));
+    }
+}
+
+// The domain id is the folder name (the test makes /Volumes/mxl/<uuid>).
+std::string idOf(std::string const& dir)
+{
+    auto const slash = dir.find_last_of('/');
+    return slash == std::string::npos ? dir : dir.substr(slash + 1);
+}
+
+int write(std::string const& dir, std::string const& flow, int seconds, double hz)
+{
+    MxlDomain domain(dir, idOf(dir), 200'000'000, true);
+    MxlAudioWriter writer(domain, flow, "ttb test tone", "ttb-test:Audio", 2);
+    std::uint64_t index = (grainIndexNow(kRate) / kBlock + 1) * kBlock;
+    std::uint64_t const end = index + static_cast<std::uint64_t>(seconds) * 48000;
+    std::vector<float> buf(kBlock * 2);
+    while (index < end)
+    {
+        sleepUntilIndex(index + kBlock);
+        for (int i = 0; i < kBlock; ++i)
+        {
+            std::uint64_t const s = index + static_cast<std::uint64_t>(i);
+            bool const on = (s % 48000) < 14400; // 300 ms
+            float const v = on ? 0.25F * static_cast<float>(std::sin(2 * M_PI * hz * static_cast<double>(s % 48000) / 48000.0)) : 0.0F;
+            buf[static_cast<std::size_t>(2 * i)] = v;
+            buf[static_cast<std::size_t>(2 * i + 1)] = v;
+        }
+        writer.write(index + kBlock, buf.data(), kBlock, 2);
+        index += kBlock;
+    }
+    return 0;
+}
+
+int writeVideo(std::string const& dir, std::string const& flow, int seconds)
+{
+    MxlDomain domain(dir, idOf(dir), 200'000'000, true);
+    VideoFormat format; // 1920x1080p50 by default
+    MxlVideoWriter writer(domain, flow, "ttb test video", "ttb-test:Video", format);
+    Rate const rate{50, 1};
+    std::size_t const stride = static_cast<std::size_t>((format.width + 47) / 48) * 128;
+    std::vector<std::uint8_t> grain(stride * static_cast<std::size_t>(format.height));
+    // One v210 block (6 pixels) of a grey level: Cb Y Cr / Y Cb Y / Cr Y Cb / Y Cr Y, 10 bit each.
+    auto block = [](std::uint8_t* p, std::uint32_t y) {
+        std::uint32_t const c = 512;
+        std::uint32_t const w[4] = {c | (y << 10) | (c << 20), y | (c << 10) | (y << 20), c | (y << 10) | (c << 20), y | (c << 10) | (y << 20)};
+        for (int k = 0; k < 4; ++k)
+        {
+            p[4 * k] = static_cast<std::uint8_t>(w[k]);
+            p[4 * k + 1] = static_cast<std::uint8_t>(w[k] >> 8);
+            p[4 * k + 2] = static_cast<std::uint8_t>(w[k] >> 16);
+            p[4 * k + 3] = static_cast<std::uint8_t>(w[k] >> 24);
+        }
+    };
+    std::uint64_t index = grainIndexNow(rate) + 1;
+    std::uint64_t const end = index + static_cast<std::uint64_t>(seconds) * 50;
+    while (index < end)
+    {
+        auto const due = grainTimeNs(rate, index + 1);
+        auto const now = taiNowNs();
+        if (due > now)
+        {
+            std::this_thread::sleep_for(std::chrono::nanoseconds(due - now));
+        }
+        int const bar = static_cast<int>(index % 320);
+        for (int row = 0; row < format.height; ++row)
+        {
+            auto* line = grain.data() + static_cast<std::size_t>(row) * stride;
+            for (int b = 0; b < format.width / 6; ++b)
+            {
+                block(line + b * 16, (b >= bar && b < bar + 8) ? 940 : 300);
+            }
+        }
+        writer.write(index, grain.data(), grain.size(), false);
+        ++index;
+    }
+    return 0;
+}
+
+int measure(std::string const& dir, std::string const& flow, int seconds, double thresholdDb)
+{
+    MxlDomain domain(dir, idOf(dir), 200'000'000, false);
+    MxlAudioReader reader;
+    for (int i = 0; i < 100 && !reader.open(domain, flow); ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    if (!reader.isOpen())
+    {
+        std::printf("{\"error\":\"cannot open flow %s\"}\n", flow.c_str());
+        return 2;
+    }
+    double const threshold = std::pow(10.0, thresholdDb / 20.0);
+    std::uint64_t index = (grainIndexNow(kRate) / kBlock) * kBlock;
+    std::uint64_t const end = index + static_cast<std::uint64_t>(seconds) * 48000;
+    std::vector<float> buf;
+    std::vector<double> delays;
+    long lastSecond = -1;
+    int missing = 0;
+    int longestGap = 0;
+    int gap = 0;
+    double quietSum = 0;
+    long quietCount = 0;
+    while (index < end)
+    {
+        // Read 40 ms behind the head so the writer has finished the block.
+        sleepUntilIndex(index + kBlock + 1920);
+        if (!reader.read(index + kBlock, kBlock, 0, buf))
+        {
+            ++missing;
+            ++gap;
+            longestGap = std::max(longestGap, gap);
+            index += kBlock;
+            continue;
+        }
+        gap = 0;
+        int const ch = reader.channels();
+        long const second = static_cast<long>(index / 48000);
+        for (int i = 0; i < kBlock; ++i)
+        {
+            float const v = buf[static_cast<std::size_t>(i * ch)];
+            std::uint64_t const s = index + static_cast<std::uint64_t>(i);
+            int const inSecondMs = static_cast<int>((s % 48000) / 48);
+            if (std::fabs(v) > threshold && second != lastSecond && inSecondMs < 900)
+            {
+                delays.push_back(inSecondMs);
+                lastSecond = second;
+            }
+            if (inSecondMs >= 600 && inSecondMs < 950)
+            {
+                quietSum += static_cast<double>(v) * v;
+                ++quietCount;
+            }
+        }
+        index += kBlock;
+    }
+    std::sort(delays.begin(), delays.end());
+    double const median = delays.empty() ? -1 : delays[delays.size() / 2];
+    double const maxDelay = delays.empty() ? -1 : delays.back();
+    double const quietDb = quietCount == 0 || quietSum <= 0 ? -120 : 20 * std::log10(std::sqrt(quietSum / static_cast<double>(quietCount)));
+    std::printf("{\"bursts\":%zu,\"seconds\":%d,\"median_delay_ms\":%.1f,\"max_delay_ms\":%.1f,\"missing_blocks\":%d,\"longest_gap_blocks\":%d,\"quiet_db\":%.1f}\n",
+        delays.size(), seconds, median, maxDelay, missing, longestGap, quietDb);
+    return 0;
+}
+} // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc < 5)
+    {
+        std::fprintf(stderr, "usage: ttb-flow-tool write|measure <domain dir> <flow id> <seconds> [hz|threshold]\n");
+        return 64;
+    }
+    std::string const cmd = argv[1];
+    try
+    {
+        if (cmd == "write")
+        {
+            return write(argv[2], argv[3], std::atoi(argv[4]), argc > 5 ? std::atof(argv[5]) : 1000.0);
+        }
+        if (cmd == "write-video")
+        {
+            return writeVideo(argv[2], argv[3], std::atoi(argv[4]));
+        }
+        if (cmd == "measure")
+        {
+            return measure(argv[2], argv[3], std::atoi(argv[4]), argc > 5 ? std::atof(argv[5]) : -30.0);
+        }
+    }
+    catch (std::exception const& ex)
+    {
+        std::fprintf(stderr, "ttb-flow-tool: %s\n", ex.what());
+        return 1;
+    }
+    std::fprintf(stderr, "unknown command %s\n", cmd.c_str());
+    return 64;
+}
