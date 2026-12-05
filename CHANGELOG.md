@@ -3,7 +3,7 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses semantic versioning.
 
-## [Unreleased]
+## [1.0.1] - 2026-12-05
 
 ### Fixed
 
@@ -16,6 +16,11 @@ All notable changes to this project are documented here. The format follows
   `PUBLIC_IP` set to a host name): the UDP sockets took only IPv4 literals and every send failed
   silently. The bridge now resolves the name once per transport (warning
   `talktome_media_address_unresolved` when it cannot).
+
+### Changed
+
+- Compose demo: the bridge's `/config` is a tmpfs; the root helper container that set its owner is
+  gone.
 
 ## [1.0.0] - 2026-12-05
 
