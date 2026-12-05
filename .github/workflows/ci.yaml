@@ -57,15 +57,20 @@ jobs:
       matrix:
         include:
           # The pinned version runs every test, netem included; the others check the Bridge API.
+          # public_ip: TalkToMe's PUBLIC_IP; 1.6.8 announces a DNS name (the container name) as
+          # its media address, as an internet-facing TalkToMe can; empty = its IP.
           - talktome: "1.6.9"
             image: ghcr.io/thepoison606/talktome:v1.6.9@sha256:8be0e0bf437179d01298d790fcc7ddbf53380c03122803e8310c360942d6b44f
             netem: "1"
+            public_ip: ""
           - talktome: "1.6.8"
             image: ghcr.io/thepoison606/talktome:v1.6.8@sha256:79d4d47b502b4bbef68a61288fda1b7a6c3699639a88c7bb278396ab624d10d0
             netem: "0"
+            public_ip: ttb-it-talktome
           - talktome: "1.6.10"
             image: ghcr.io/thepoison606/talktome:v1.6.10@sha256:4cc104354803d535a8266e0c165759be6368e2d5f685829dff10b64a84542a37
             netem: "0"
+            public_ip: ""
     name: talktome (${{ matrix.talktome }})
     steps:
       - uses: actions/checkout@v4
@@ -77,4 +82,5 @@ jobs:
         env:
           TTM_IMAGE: ${{ matrix.image }}
           NETEM: ${{ matrix.netem }}
+          TTM_PUBLIC_IP: ${{ matrix.public_ip }}
         run: tests/integration/talktome.sh mxl-talktome-bridge:ci

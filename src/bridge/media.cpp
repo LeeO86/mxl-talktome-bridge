@@ -119,10 +119,14 @@ std::shared_ptr<MediaPort> MediaEngine::addPort(std::string const& id)
     return port;
 }
 
-void MediaEngine::removePort(std::string const& id)
+void MediaEngine::removePort(std::string const& id, std::shared_ptr<MediaPort> const& port)
 {
     std::lock_guard const lock(mu_);
-    ports_.erase(id);
+    auto const it = ports_.find(id);
+    if (it != ports_.end() && it->second == port)
+    {
+        ports_.erase(it);
+    }
 }
 
 void MediaEngine::setChannels(std::vector<ChannelFlows> const& channels)

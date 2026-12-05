@@ -50,8 +50,9 @@ server-sent events) and plain RTP with Opus, not WebRTC. `SPECIFICATION.md` is t
 2. For each user port: create a TalkToMe user just for the bridge, give it its talk targets
    (conferences, users), open the user's bridge settings, pick this bridge, an input device
    `MXL n (MXL to TalkToMe)` and an output device `MXL n (TalkToMe to MXL)`, and a talk trigger.
-3. For feed video: create a feed, allow feed video for it, assign it to this bridge and pick a
-   video source `MXL n video (MXL)`.
+3. For a feed: create a feed, turn on "Allow Feed-Video", then under "Use this feed as bridge
+   input" pick this bridge, an input device `MXL n (MXL to TalkToMe)` and, for video, a "Video
+   source (optional)" `<label> video (MXL)`.
 4. On the MXL side connect channel n's receivers (IS-05) and use channel n's return sender.
 
 ## Settings
@@ -248,7 +249,8 @@ another progressive rate) loses every second frame above 30 fps; 1080i25 sends t
 each frame. The picture is scaled to 1280×720 and encoded as H.264 Constrained Baseline, level
 3.1, about 2.4 Mbit/s, a keyframe every second (and when TalkToMe asks for one). The encoder is
 NVENC when the container has an NVIDIA GPU (`runtimeClassName: nvidia`, `nvidia.com/gpu: 1`), else
-OpenH264 on the CPU. Without input the feed sends a black slate at 1 fps. TalkToMe shows feed
+OpenH264 on the CPU. Without input the feed sends a black slate at 1 fps. A new video source or
+a change of "Allow Feed-Video" applies at once: the bridge stops the video and starts it again. TalkToMe shows feed
 video only to users and guests that have the feed assigned; a bridge cannot receive video, so
 there is no video from TalkToMe into MXL.
 
@@ -322,6 +324,7 @@ docker build --target build -f docker/Dockerfile -t ttb-build .   # compile + un
 docker build -f docker/Dockerfile -t mxl-talktome-bridge:dev .     # runtime image
 tests/integration/lifecycle.sh mxl-talktome-bridge:dev             # §9 test 8
 tests/integration/talktome.sh mxl-talktome-bridge:dev              # §9 tests 1–4, 6, 7 (5 with NETEM=1)
+TTM_PUBLIC_IP=ttb-it-talktome tests/integration/talktome.sh mxl-talktome-bridge:dev  # same, TalkToMe announces a DNS name
 ```
 
 The image builds the web UI (Vue 3, Vite, `web/`) in a Node stage, MXL, nmos-cpp and a small LGPL

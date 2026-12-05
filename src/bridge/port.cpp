@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <random>
+#include <utility>
 
 namespace ttb
 {
@@ -44,7 +45,7 @@ Port::Port(BridgeContext& context, TtmPort config) : ctx_(context), config_(std:
 Port::~Port()
 {
     stop(false);
-    ctx_.engine->removePort(config_.id);
+    ctx_.engine->removePort(config_.id, media_);
 }
 
 void Port::start()
@@ -70,6 +71,10 @@ void Port::update(TtmPort const& config)
 {
     {
         std::lock_guard const lock(mu_);
+        if (config.videoSource != config_.videoSource || config.videoAllowed != config_.videoAllowed)
+        {
+            videoDirty_ = true;
+        }
         config_ = config;
     }
     applyControl();
@@ -278,6 +283,15 @@ void Port::run()
         }
         evaluateTalk();
         evaluateFeedPause();
+        bool videoChanged = false;
+        {
+            std::lock_guard const lock(mu_);
+            videoChanged = std::exchange(videoDirty_, false) && config_.kind == "feed";
+        }
+        if (videoChanged)
+        {
+            restartVideo(session);
+        }
         int const waitMs = mode == EventsMode::Poll ? std::max(20, ctx_.env.pollMs / 2) : 100;
         waitFor(waitMs);
     }
@@ -290,6 +304,7 @@ bool Port::setup()
         std::lock_guard const lock(mu_);
         state_ = "connecting";
         config = config_;
+        videoDirty_ = false; // the new session reads the current video settings
     }
     auto const session = ctx_.api->createSession(ctx_.bridgeId(), config.id);
     if (!session.ok())
@@ -431,6 +446,28 @@ void Port::startVideo(std::string const& session, TtmPort const& config)
     videoChannel_ = channel;
     videoActive_ = resumed.ok();
     log::info("feed_video", {{"port", config.id}, {"channel", std::to_string(channel)}});
+}
+
+// The video source or "Allow Feed-Video" changed during the session: stop the old video and
+// start again with the new settings (startVideo does nothing when video is now off).
+void Port::restartVideo(std::string const& session)
+{
+    std::unique_ptr<FeedVideo> video;
+    TtmPort config;
+    {
+        std::lock_guard const lock(mu_);
+        video = std::move(video_);
+        videoActive_ = false;
+        videoChannel_ = 0;
+        config = config_;
+    }
+    if (video)
+    {
+        video->stop();
+        ctx_.api->deleteVideo(session);
+        log::info("feed_video_stopped", {{"port", config.id}});
+    }
+    startVideo(session, config);
 }
 
 void Port::teardown(bool deleteSession, std::string const& reason)

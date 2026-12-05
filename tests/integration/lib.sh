@@ -30,7 +30,7 @@ start_talktome() { # start_talktome NAME
   # /data needs exec: TalkToMe copies its native SQLite binding there at start.
   docker run -d --name "$1" --network "$NET" --ip "$TTM_IP" --user 1000:1000 --tmpfs /data:uid=1000,gid=1000,exec \
     -p "127.0.0.1:$TTM_PORT_HOST:8443" -e COMPANION_API_KEY="$API_KEY" -e TALKTOME_TLS_MODE=proxy -e PORT=8443 -e HTTP_PORT=off \
-    -e PUBLIC_IP="$TTM_IP" -e TALKTOME_RTC_PORT_START=40000 -e TALKTOME_RTC_PORT_COUNT=200 -e MDNS_HOST=off "$TTM_IMAGE" >/dev/null
+    -e PUBLIC_IP="${TTM_PUBLIC_IP:-$TTM_IP}" -e TALKTOME_RTC_PORT_START=40000 -e TALKTOME_RTC_PORT_COUNT=200 -e MDNS_HOST=off "$TTM_IMAGE" >/dev/null
   for _ in $(seq 60); do
     $CURL -s -m 2 "http://127.0.0.1:$TTM_PORT_HOST/api/v1/health" | grep -q '"ok":true' && return 0
     sleep 0.5
