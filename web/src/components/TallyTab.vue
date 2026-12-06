@@ -1,7 +1,7 @@
 <script setup>
 // TSL 5.0 tally → TalkToMe's programme (PGM) and preview (PRV) user (F12): the mappings in priority
 // order, the production, what TalkToMe shows, refused calls.
-import { computed, reactive, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import Pill from "./Pill.vue";
 import { api, clone, num } from "../api.js";
 import { act, envValue, live, loadSettings } from "../store.js";
@@ -32,6 +32,21 @@ async function apply() {
   const tally = { production_id: Number(draft.production_id) || 0, mappings: draft.mappings.map((m) => ({ index: Number(m.index), user: m.user.trim() })) };
   if (await act(() => api.put("/api/v1/settings", { tally }), "Tally mappings saved.")) await loadSettings();
 }
+
+// TalkToMe's productions and the users of the chosen production, for the pickers. Without the
+// companion API key (or when TalkToMe does not answer) the fields stay free text.
+const dir = ref(null);
+async function loadDir() {
+  try {
+    dir.value = await api.get(`/api/v1/talktome/directory?production_id=${Number(draft.production_id) || 0}`);
+  } catch (e) {
+    dir.value = { available: false, error: e.message };
+  }
+}
+watch(() => Number(draft.production_id) || 0, loadDir, { immediate: true });
+const lists = computed(() => (dir.value?.available ? dir.value : null));
+const knownProduction = computed(() => !lists.value || Number(draft.production_id) === 0 || lists.value.productions.some((p) => p.id === Number(draft.production_id)));
+const knownUser = (name) => !lists.value || !name || lists.value.users.some((u) => u.name === name);
 const onAir = (m) => t.value?.mappings?.find((x) => x.index === Number(m.index) && x.user === m.user) || {};
 </script>
 
@@ -63,13 +78,26 @@ const onAir = (m) => t.value?.mappings?.find((x) => x.index === Number(m.index) 
     <div class="panel">
       <h3>
         Mappings <span class="spacer"></span>
+        <button class="btn small secondary" title="Read the productions and users from TalkToMe again" @click="loadDir">Refresh lists</button>
         <button class="btn small secondary" @click="add">Add</button>
         <button class="btn small secondary" :disabled="!dirty" @click="Object.assign(draft, base())">Discard</button>
         <button class="btn small" :disabled="!dirty" @click="apply">Apply</button>
       </h3>
       <div class="row">
-        <label>TalkToMe production id <input v-model="draft.production_id" type="number" min="0" style="width: 80px" /> <span class="muted small">0 = the primary production</span></label>
+        <label v-if="lists && lists.productions.length"
+          >TalkToMe production
+          <select v-model.number="draft.production_id" style="width: auto">
+            <option :value="0">Primary production (0)</option>
+            <option v-for="p in lists.productions" :key="p.id" :value="p.id">{{ p.name }} ({{ p.id }})</option>
+            <option v-if="!knownProduction" :value="Number(draft.production_id)">{{ draft.production_id }} (not in TalkToMe)</option>
+          </select>
+        </label>
+        <label v-else
+          >TalkToMe production id <input v-model="draft.production_id" type="number" min="0" style="width: 80px" />
+          <span class="muted small">{{ lists ? "TalkToMe runs a single production: keep 0" : "0 = the primary production" }}</span></label
+        >
       </div>
+      <p v-if="dir && !dir.available" class="note">No lists from TalkToMe ({{ dir.error }}): type the login names.</p>
       <table>
         <thead>
           <tr><th>Priority</th><th>TSL index (0-based)</th><th>TalkToMe user (login name)</th><th>On air</th><th></th></tr>
@@ -78,7 +106,14 @@ const onAir = (m) => t.value?.mappings?.find((x) => x.index === Number(m.index) 
           <tr v-for="(m, i) in draft.mappings" :key="i">
             <td>{{ i + 1 }}</td>
             <td><input v-model="m.index" type="number" min="0" style="width: 80px" /></td>
-            <td><input v-model="m.user" placeholder="cam1" /></td>
+            <td>
+              <select v-if="lists" v-model="m.user">
+                <option value="">– pick a user –</option>
+                <option v-for="u in lists.users" :key="u.id" :value="u.name">{{ u.name }}</option>
+                <option v-if="!knownUser(m.user)" :value="m.user">{{ m.user }} (not in this production)</option>
+              </select>
+              <input v-else v-model="m.user" placeholder="cam1" />
+            </td>
             <td>
               <Pill v-if="onAir(m).pgm" text="PGM" kind="bad" />
               <Pill v-if="onAir(m).prv" text="PRV" kind="ok" />
