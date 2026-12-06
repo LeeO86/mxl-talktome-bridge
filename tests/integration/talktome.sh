@@ -249,6 +249,11 @@ echo "$FEEDSTATE" | json '1 if d and d[0]["online"] and any(m["kind"]=="video" f
 log "test 6: feed video ok (bridge 25 fps; TalkToMe receives the video RTP)"
 
 # Test 7: tally. Map TSL index 0 -> alpha, 1 -> bravo; TSL 5.0 over UDP; TalkToMe must show them.
+# The web UI's pickers: TalkToMe's productions and users through the bridge (companion API key).
+DIR=$($CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/talktome/directory?production_id=0")
+log "test 7 (directory): $DIR"
+echo "$DIR" | json '1 if d["available"] and {"alpha","bravo"} <= {u["name"] for u in d["users"]} else sys.exit(1)' >/dev/null \
+  || fail "test 7: the directory does not list alpha and bravo"
 $CURL -s -X PUT -H "Content-Type: application/json" -d '{"tally":{"production_id":0,"mappings":[{"index":0,"user":"alpha"},{"index":1,"user":"bravo"}]}}' \
   "http://127.0.0.1:$WEB_HOST/api/v1/settings" >/dev/null
 tsl() { # tsl "INDEX:RH ..." — one TSL 5.0 packet (RH: 0 off, 1 red/PGM, 2 green/PRV) to the bridge

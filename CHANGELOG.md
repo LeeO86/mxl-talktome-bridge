@@ -3,6 +3,19 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- Web UI, Tally tab: the TalkToMe production and each mapping's user are drop-downs filled from
+  TalkToMe (users: members of the chosen production). They need the companion API key; without it
+  the fields stay free text. New route `GET /api/v1/talktome/directory?production_id=N`.
+
+### Fixed
+
+- THIRD_PARTY_NOTICES.md now lists FFmpeg (LGPL-2.1-or-later), OpenH264 and nv-codec-headers, which
+  the image has contained since 1.0.0. The README has a Licence section.
+
 ## [1.0.1] - 2026-12-05
 
 ### Fixed

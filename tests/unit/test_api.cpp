@@ -80,3 +80,19 @@ TEST_CASE("media address: IPv4 literal or DNS name")
     CHECK(resolveIpv4("") == "");
     CHECK(resolveIpv4("no-such-host.invalid") == "");
 }
+
+TEST_CASE("companion productions and users (id + name lists)")
+{
+    std::string err;
+    auto const config = json::parse(R"({"version":1,"productions":[{"id":3,"name":"Show A"},{"id":0,"name":"bad"},{"id":7,"name":""},{"id":9,"name":"Show B"}]})", &err);
+    auto const productions = parseNamedIds(config, "productions");
+    REQUIRE(productions.size() == 2);
+    CHECK(productions[0].id == 3);
+    CHECK(productions[0].name == "Show A");
+    CHECK(productions[1].name == "Show B");
+    CHECK(parseNamedIds(json::parse(R"({"version":1,"productions":[]})", &err), "productions").empty());
+    CHECK(parseNamedIds(json::parse(R"({"version":1})", &err), "productions").empty());
+    auto const users = parseNamedIds(json::parse(R"([{"id":2,"name":"alpha","state":{}},{"id":3,"name":"bravo"}])", &err), "");
+    REQUIRE(users.size() == 2);
+    CHECK(users[1].name == "bravo");
+}

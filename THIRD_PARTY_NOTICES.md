@@ -8,6 +8,9 @@
 | nmos-cpp (sony/nmos-cpp) | Apache-2.0 | NMOS IS-04/IS-05 node |
 | libopus | BSD-3-Clause | Opus encode and decode |
 | libcurl | curl (MIT-style) | HTTP client for TalkToMe's Bridge API |
+| FFmpeg n7.1.5 (libavcodec, libavutil, libswscale) | LGPL-2.1-or-later (built without `--enable-gpl`; source: github.com/FFmpeg/FFmpeg, tag `n7.1.5`, configure line in `docker/Dockerfile`) | Feed video: scaling and the H.264 encoders, shared libraries in the image |
+| OpenH264 (Debian `libopenh264-7`) | BSD-2-Clause | Feed video H.264 encoder on the CPU |
+| nv-codec-headers (FFmpeg/nv-codec-headers) | MIT | Build-time headers for NVENC; the NVIDIA driver library is loaded at run time and not shipped |
 | picojson (third_party/picojson) | BSD-2-Clause | JSON |
 | doctest (third_party/doctest) | MIT | Unit tests |
 

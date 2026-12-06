@@ -658,4 +658,49 @@ ApiResult<bool> TtmApi::cutCamera(std::string const& user, std::string const& bu
     auto const r = call("POST", "/cut-camera", picojson::value(body).serialize(), true);
     return r.ok() ? success(r, true) : failed<bool>(r);
 }
+
+ApiResult<std::vector<NamedId>> TtmApi::productions()
+{
+    auto const r = call("GET", "/api/v1/companion/config", "", true);
+    return r.ok() ? success(r, parseNamedIds(bodyOf(r), "productions")) : failed<std::vector<NamedId>>(r);
+}
+
+ApiResult<std::vector<NamedId>> TtmApi::users(int productionId)
+{
+    std::string const query = productionId > 0 ? "?productionId=" + std::to_string(productionId) : "";
+    auto const r = call("GET", "/api/v1/companion/users" + query, "", true);
+    return r.ok() ? success(r, parseNamedIds(bodyOf(r), "")) : failed<std::vector<NamedId>>(r);
+}
+
+std::vector<NamedId> parseNamedIds(picojson::value const& value, std::string const& key)
+{
+    std::vector<NamedId> out;
+    auto const* list = &value;
+    picojson::value inner;
+    if (!key.empty())
+    {
+        auto const field = json::field(value, key);
+        if (!field)
+        {
+            return out;
+        }
+        inner = *field;
+        list = &inner;
+    }
+    if (!list->is<picojson::array>())
+    {
+        return out;
+    }
+    for (auto const& item : list->get<picojson::array>())
+    {
+        NamedId n;
+        n.id = json::fieldInt(item, "id", 0);
+        n.name = json::fieldString(item, "name");
+        if (n.id > 0 && !n.name.empty())
+        {
+            out.push_back(n);
+        }
+    }
+    return out;
+}
 } // namespace ttb

@@ -131,6 +131,12 @@ struct ApiResult
     [[nodiscard]] bool ok() const { return value.has_value(); }
 };
 
+struct NamedId
+{
+    int id = 0;
+    std::string name;
+};
+
 // TalkToMe's Bridge API (SPECIFICATION.md §3). Thread-safe: ports call it from their own threads.
 // Authentication: the per-bridge token once known, else the companion API key. A 401/403 with the
 // token drops it, so the next announce uses the key again (F10).
@@ -186,6 +192,12 @@ public:
     // apart (404 unknown user or production, 400 user not in the production).
     ApiResult<bool> cutCamera(std::string const& user, std::string const& bus, int productionId);
 
+    // TalkToMe's companion API (needs the companion API key; the bridge token is not enough).
+    // Productions: empty when TalkToMe runs a single production. Users: the login names TalkToMe
+    // accepts for tally, only the members of `productionId` (0 = TalkToMe's choice, the primary).
+    ApiResult<std::vector<NamedId>> productions();
+    ApiResult<std::vector<NamedId>> users(int productionId);
+
 private:
     HttpResult call(std::string const& method, std::string const& path, std::string const& body, bool useKey = false);
     std::vector<std::string> authHeaders(bool useKey) const;
@@ -198,6 +210,8 @@ private:
 };
 
 // Parsing helpers (exposed for tests).
+// [{id, name}, …] from an array, or from the array under `key` of an object.
+std::vector<NamedId> parseNamedIds(picojson::value const& value, std::string const& key);
 TtmConfig parseTtmConfig(picojson::value const& value);
 ProducerInfo parseProducer(picojson::value const& value);
 ConsumerInfo parseConsumer(picojson::value const& value);

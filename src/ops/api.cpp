@@ -7,6 +7,9 @@
 #include "util/logging.hpp"
 #include "version.hpp"
 
+#include <algorithm>
+#include <cstdlib>
+
 namespace ttb
 {
 namespace
@@ -209,6 +212,17 @@ HttpResponse Api::handle(HttpRequest const& r)
     if (path == "/api/v1/config/import" && r.method == "POST")
     {
         return importConfig(r);
+    }
+    if (path == "/api/v1/talktome/directory" && r.method == "GET")
+    {
+        // Live from TalkToMe on each call (no cache): ?production_id=N picks whose users to list.
+        int productionId = 0;
+        std::string const key = "production_id=";
+        if (auto const at = r.query.find(key); at != std::string::npos)
+        {
+            productionId = std::atoi(r.query.c_str() + at + key.size());
+        }
+        return jsonResponse(200, bridge_.directoryJson(std::max(productionId, 0)));
     }
     if (path == "/api/v1/talktome/api-key" && (r.method == "PUT" || r.method == "POST"))
     {

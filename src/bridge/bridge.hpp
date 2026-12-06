@@ -57,6 +57,9 @@ public:
     // Settings changed (API, import, IS-05): push them to the engine and the tally.
     void settingsChanged();
     void setApiKey(std::string const& key);
+    // TalkToMe's productions and the users of one production, for the tally pickers in the web UI.
+    // {"available", "reason", "error", "productions": [{id, name}], "users": [{id, name}]}.
+    [[nodiscard]] std::string directoryJson(int productionId);
     [[nodiscard]] bool hasApiKey() const;
     [[nodiscard]] EventsMode eventsMode() const { return mode_.load(); }
 

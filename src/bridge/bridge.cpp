@@ -876,4 +876,48 @@ std::string Bridge::metricsText() const
     }
     return m.str();
 }
+
+std::string Bridge::directoryJson(int productionId)
+{
+    picojson::object o;
+    auto list = [](std::vector<NamedId> const& items) {
+        picojson::array a;
+        for (auto const& n : items)
+        {
+            picojson::object e;
+            e["id"] = picojson::value(static_cast<double>(n.id));
+            e["name"] = picojson::value(n.name);
+            a.emplace_back(e);
+        }
+        return picojson::value(a);
+    };
+    auto unavailable = [&](std::string const& reason, std::string const& error) {
+        o["available"] = picojson::value(false);
+        o["reason"] = picojson::value(reason);
+        o["error"] = picojson::value(error);
+        return picojson::value(o).serialize();
+    };
+    if (env_.talktomeUrl.empty())
+    {
+        return unavailable("no_talktome_url", "TALKTOME_URL is not set");
+    }
+    if (!api_->hasApiKey())
+    {
+        return unavailable("no_api_key", "the lists need TalkToMe's companion API key");
+    }
+    auto const productions = api_->productions();
+    if (!productions.ok())
+    {
+        return unavailable("talktome", "productions: " + productions.error);
+    }
+    auto const users = api_->users(productionId);
+    if (!users.ok())
+    {
+        return unavailable("talktome", "users: " + users.error);
+    }
+    o["available"] = picojson::value(true);
+    o["productions"] = list(*productions.value);
+    o["users"] = list(*users.value);
+    return picojson::value(o).serialize();
+}
 } // namespace ttb

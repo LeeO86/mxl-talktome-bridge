@@ -129,7 +129,8 @@ each talker it receives, it first sends RTCP receiver reports from its local por
 sends there (comedia). An RTCP packet every second keeps the NAT and conntrack entries open. So
 the bridge needs no address that TalkToMe can reach: the pod network with SNAT works when the
 pod reaches TalkToMe's media address on its UDP port range. RTP is not encrypted (TalkToMe's
-Bridge API has no SRTP).
+Bridge API has no SRTP). TalkToMe's media address (its `PUBLIC_IP`) may be an IP or a DNS name; the
+bridge looks a name up once per transport.
 
 ## Exit codes
 
@@ -165,6 +166,7 @@ device advertises one `urn:x-nmos:control:sr-ctrl/v1.2` control.
 | `GET /api/v1/config/export` | One JSON document with the settings, `secrets_included: false` |
 | `POST /api/v1/config/import` | Restores an export (settings only; IS-05 state and secrets are not taken from it) |
 | `PUT /api/v1/talktome/api-key` | Body `{"api_key":"…"}`: sets the key when it does not come from the environment (write-only) |
+| `GET /api/v1/talktome/directory?production_id=N` | TalkToMe's productions and the users of production N (0 = primary), read live with the companion API key: `{"available", "productions": [{id, name}], "users": [{id, name}]}`, or `available: false` with `reason` and `error` |
 
 ## Web UI
 
@@ -178,7 +180,9 @@ browser's light or dark theme.
 - **Channels**: per channel the label, the input channels that feed TalkToMe and what happens
   without input (edited here, applied with Apply), the IS-05 connections and the return flow.
 - **Tally**: what TalkToMe shows on PGM and PRV, refused calls, and the mappings (priority order,
-  TSL index, TalkToMe login name) and the production id.
+  TSL index, TalkToMe user) and the production. With the companion API key the production and the
+  users are drop-downs filled from TalkToMe (only the members of the chosen production); without it
+  they are free text.
 - **NMOS**: node, registration, ids, and every sender and receiver with its connection.
 - **Status**: the parts of `/readyz`, the TalkToMe connection (version, credentials, event mode, RTP
   ports), versions, and the counters per port.
@@ -205,6 +209,9 @@ browser's light or dark theme.
   is not the PGM user, and clears a bus when no mapping is on it. It sends only on a change, both
   buses again after every announce, and retries a refused call after 10 s. It must be the only
   tally source of its TalkToMe production. Without mappings it leaves TalkToMe's tally alone.
+  A user must be a member of the production, else TalkToMe refuses (`not_in_production`). The
+  production ids are in the web UI's drop-down, `GET /api/v1/talktome/directory`, or TalkToMe's
+  `GET /api/v1/companion/config` (`productions`; empty = a single production, use 0).
 
 ## Metrics
 
@@ -362,3 +369,8 @@ The return mix applies TalkToMe's volumes the same way TalkToMe's own bridge cli
 - TalkToMe's remote panel cannot change devices or productions of a bridge port (answered as not
   available, as TalkToMe's own bridge client does).
 - One mixed return per port; no per-talker flows.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The image also contains third-party software (MXL, nmos-cpp, FFmpeg
+LGPL, Opus, OpenH264 and others); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
