@@ -3,7 +3,7 @@
 
 services:
   bridge:
-    image: ghcr.io/leeo86/mxl-talktome-bridge:1.0.1
+    image: ghcr.io/leeo86/mxl-talktome-bridge:1.1.0
     network_mode: host
     user: "1000:1000"
     restart: unless-stopped

@@ -30,7 +30,7 @@ services:
 
   # A tone burst at the start of every second into a demo flow (route it to channel 1 with IS-05).
   writer:
-    image: ghcr.io/leeo86/mxl-talktome-bridge:1.0.1
+    image: ghcr.io/leeo86/mxl-talktome-bridge:1.1.0
     network_mode: host
     user: "1000:1000"
     entrypoint: ["/usr/local/bin/ttb-flow-tool"]
@@ -39,7 +39,7 @@ services:
       - /dev/shm:/dev/shm
 
   bridge:
-    image: ghcr.io/leeo86/mxl-talktome-bridge:1.0.1
+    image: ghcr.io/leeo86/mxl-talktome-bridge:1.1.0
     network_mode: host
     user: "1000:1000"
     depends_on:

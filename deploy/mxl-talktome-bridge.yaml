@@ -57,7 +57,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: bridge
-          image: ghcr.io/leeo86/mxl-talktome-bridge:1.0.1
+          image: ghcr.io/leeo86/mxl-talktome-bridge:1.1.0
           ports:
             - { name: web, containerPort: 8210 }
             - { name: nmos, containerPort: 3310 }
