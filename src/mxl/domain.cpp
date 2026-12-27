@@ -320,8 +320,9 @@ MxlAudioWriter::MxlAudioWriter(MxlDomain& domain, std::string flowId, std::strin
 #if TTB_WITH_MXL
     auto const def = audioFlowJson(flowId, label, group, channels);
     bool created = false;
+    // 480: every write() commits one 10 ms block.
     mxlFlowConfigInfo info{};
-    auto const status = domain.createFlowWriter(flowId, def, "{\"maxCommitBatchSizeHint\":2000}", &writer_, &info, &created);
+    auto const status = domain.createFlowWriter(flowId, def, "{\"maxCommitBatchSizeHint\":480}", &writer_, &info, &created);
     if (status != MXL_STATUS_OK)
     {
         throw std::runtime_error("audio flow writer failed for " + flowId);
