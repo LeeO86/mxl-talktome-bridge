@@ -25,19 +25,10 @@
 #if defined(TTB_HAS_UI)
 #include "ops/webui_generated.hpp"
 #endif
-#include <sys/stat.h>
 
 namespace
 {
 std::atomic<int> gSignal{0};
-
-bool isDirectory(std::string const& path)
-{
-    struct stat st
-    {
-    };
-    return ::stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
-}
 
 [[noreturn]] void quit(int code)
 {
@@ -84,6 +75,11 @@ int main()
     if (!env.talktomeTlsVerify)
     {
         log::warn("talktome_tls_verify_off", {{"detail", "TALKTOME_TLS_VERIFY=false: the TalkToMe certificate is not checked"}});
+    }
+
+    if (auto const offset = taiOffsetSeconds(); offset != kTaiUtcOffsetS)
+    {
+        log::error("timing_untrusted", {{"tai_offset_s", std::to_string(offset)}, {"expected_s", std::to_string(kTaiUtcOffsetS)}});
     }
 
     SettingsStore store(env.configDir, env.channels);
@@ -135,7 +131,8 @@ int main()
     NmosNode nmos(
         env, ids, env.mxlOutputDomainId, [&store] { return store.get().channels; },
         [&store, &bridge](NmosNode::Activation const& a) {
-            store.update([&](BridgeSettings& s) {
+            std::string saveError;
+            bool const saved = store.update([&](BridgeSettings& s) {
                 for (auto& c : s.channels)
                 {
                     if (c.number != a.channel)
@@ -146,8 +143,13 @@ int main()
                     auto& domain = a.video ? c.videoDomainId : c.audioDomainId;
                     flow = a.enable ? a.flowId : std::string();
                     domain = a.enable ? a.domainId : std::string();
+                    (a.video ? c.videoSenderId : c.audioSenderId) = a.enable ? a.senderId : std::string();
                 }
-            });
+            }, &saveError);
+            if (!saved)
+            {
+                log::error("connection_not_saved", {{"channel", std::to_string(a.channel)}, {"error", saveError}});
+            }
             bridge.settingsChanged();
         });
     try
@@ -168,7 +170,7 @@ int main()
         return 75;
     }
 
-    Api api(env, environmentJson(envLookup, env), bridge, nmos, store, [&env] { return isDirectory(env.mxlDomainScanPath); });
+    Api api(env, environmentJson(envLookup, env), bridge, nmos, store);
 #if defined(TTB_HAS_UI)
     api.setIndex(std::string(webui::indexHtml()));
 #endif
@@ -207,10 +209,12 @@ int main()
         quit(signal == SIGTERM ? 143 : 128 + signal);
     }).detach();
 
-    // §11.4 order: 1. media off and MXL released, 2. TalkToMe disconnect (both in Bridge::stop),
-    // 3. NMOS DELETE, 4. own output domain removed, 5. exit 143.
+    // §11.4 order: 1. media off and MXL released, 2. NMOS DELETE, 3. own output domain removed,
+    // 4. exit 143. TalkToMe is told at the same time: when it does not answer, the rest is done
+    // anyway and the watchdog ends the wait.
     tsl.stop();
-    bridge.stop();
+    bridge.stopMedia();
+    std::thread disconnect([&bridge] { bridge.stop(); });
     nmos.stop();
     output.reset();
     if (env.mxlCleanupOnExit)
@@ -218,6 +222,7 @@ int main()
         bool const removed = removeOwnDomain(env.mxlOutputDomainDir, env.mxlOutputDomainId);
         log::info("mxl_output_domain_removed", {{"path", env.mxlOutputDomainDir}, {"removed", removed ? "true" : "false"}});
     }
+    disconnect.join();
     server.stop();
     httpGlobalCleanup();
     log::info("stopped");

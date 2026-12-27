@@ -67,13 +67,14 @@ measure() { # measure FLOW SECONDS: tone bursts on a flow of the bridge's output
 endpoint() { # endpoint USER CHANNEL MODE
   ttm PUT "/users/$1/bridge-endpoint" "{\"enabled\":true,\"bridgeDevice\":\"$BRIDGE_ID\",\"inputDevice\":\"mxl:$2:in\",\"inputLeftChannel\":1,\"inputRightChannel\":2,\"outputDevice\":\"mxl:$2:out\",\"outputLeftChannel\":1,\"outputRightChannel\":2,\"triggerMode\":\"$3\",\"triggerTargets\":[{\"type\":\"conference\",\"id\":$CREW}],\"triggerThresholdDb\":-45}"
 }
+sessions_up() { $CURL -s "http://127.0.0.1:$WEB_HOST/readyz" | json 'd["announced"] and d["ports_ready"]' 2>/dev/null | grep -q True; }
 endpoint "$ALPHA" 1 always-on
 endpoint "$BRAVO" 2 external
 for _ in $(seq 60); do
-  [ "$($CURL -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$WEB_HOST/readyz")" = 200 ] && break
+  sessions_up && break
   sleep 0.5
 done
-[ "$($CURL -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$WEB_HOST/readyz")" = 200 ] || { docker logs "$BRIDGE" | tail -30; fail "bridge not ready"; }
+sessions_up || { docker logs "$BRIDGE" | tail -30; fail "bridge not ready"; }
 log "bridge ready: both ports have sessions"
 
 # Test 1: tone bursts into channel 1 (alpha talks into crew) come out of channel 2 (bravo hears crew).
@@ -162,10 +163,10 @@ done
 endpoint "$ALPHA" 1 always-on
 endpoint "$BRAVO" 2 external
 for _ in $(seq 80); do
-  [ "$($CURL -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$WEB_HOST/readyz")" = 200 ] && break
+  sessions_up && break
   sleep 0.5
 done
-[ "$($CURL -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$WEB_HOST/readyz")" = 200 ] || { docker logs "$BRIDGE" | tail -30; fail "test 4: bridge not ready after the restart"; }
+sessions_up || { docker logs "$BRIDGE" | tail -30; fail "test 4: bridge not ready after the restart"; }
 IDS_AFTER=$($CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/nmos" | json 'sorted(r["id"] for r in d["resources"])')
 [ "$IDS_BEFORE" = "$IDS_AFTER" ] || fail "test 4: NMOS ids changed"
 AGAIN=$(measure "$RET2" 8) || fail "measure"

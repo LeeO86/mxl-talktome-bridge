@@ -107,7 +107,12 @@ void MediaEngine::stop()
         thread_.join();
     }
     // Release the readers and writers (SPECIFICATION.md §11.4, first shutdown step).
-    channels_.clear();
+    // The channels themselves stay: the API may still read their counters.
+    for (auto& c : channels_)
+    {
+        c->writer.reset();
+        c->reader.close();
+    }
     inputDomains_.clear();
 }
 
@@ -285,6 +290,7 @@ void MediaEngine::tick(std::uint64_t endIndex)
                     (*it)->flows = flows;
                 }
             }
+            flowsReady_.store(!channels_.empty() && std::all_of(channels_.begin(), channels_.end(), [](auto const& c) { return c->writer != nullptr; }));
         }
         for (auto const& [id, port] : ports_)
         {

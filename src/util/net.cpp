@@ -309,8 +309,15 @@ std::uint64_t taiNowNs()
     }
     // CLOCK_TAI is the facility clock MXL uses. If it is unavailable, shift
     // UTC by the current fixed leap-second offset so indices still advance.
-    constexpr std::uint64_t kLeapSeconds = 37;
-    return (static_cast<std::uint64_t>(ts.tv_sec) + kLeapSeconds) * 1000000000ULL + static_cast<std::uint64_t>(ts.tv_nsec);
+    return (static_cast<std::uint64_t>(ts.tv_sec) + kTaiUtcOffsetS) * 1000000000ULL + static_cast<std::uint64_t>(ts.tv_nsec);
+}
+
+long taiOffsetSeconds()
+{
+    timespec utc{};
+    ::clock_gettime(CLOCK_REALTIME, &utc);
+    auto const difference = static_cast<std::int64_t>(taiNowNs()) - (static_cast<std::int64_t>(utc.tv_sec) * 1'000'000'000 + utc.tv_nsec);
+    return static_cast<long>((difference + 500'000'000) / 1'000'000'000);
 }
 
 std::int64_t monoNowMs()

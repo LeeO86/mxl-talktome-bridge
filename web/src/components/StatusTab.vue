@@ -18,14 +18,20 @@ const yes = (v) => ({ text: v ? "yes" : "no", kind: v ? "ok" : "warn" });
         <Pill :text="live.ready?.status === 200 ? 'ready' : 'not ready'" :kind="live.ready?.status === 200 ? 'ok' : 'warn'" title="/readyz" />
       </h3>
       <dl class="kv">
+        <dt v-if="r.reason">Not ready</dt>
+        <dd v-if="r.reason">{{ r.reason }}</dd>
         <dt>Announced to TalkToMe</dt>
         <dd><Pill v-bind="yes(r.announced)" /></dd>
+        <dt>TalkToMe answers</dt>
+        <dd><Pill v-bind="yes(r.talktome_reachable)" /></dd>
         <dt>Every port has a session</dt>
         <dd><Pill v-bind="yes(r.ports_ready)" /></dd>
         <dt>NMOS registered</dt>
         <dd><Pill v-bind="yes(r.nmos_registered)" /></dd>
-        <dt>MXL root</dt>
+        <dt>MXL return flows</dt>
         <dd><Pill v-bind="yes(r.mxl)" /></dd>
+        <dt>Host's TAI offset is right</dt>
+        <dd><Pill v-bind="yes(r.timing_trusted)" /></dd>
         <dt>Live updates</dt>
         <dd><Pill :text="live.connected ? 'connected' : 'reconnecting'" :kind="live.connected ? 'ok' : 'warn'" /></dd>
         <dt>Media ticks late</dt>
