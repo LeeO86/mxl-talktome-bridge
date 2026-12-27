@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <charconv>
 #include <cstring>
 #include <deque>
 #include <sstream>
@@ -55,6 +56,17 @@ std::string readHeaders(int fd)
 // A UI client that falls this far behind is dropped; its page reconnects by itself.
 constexpr std::size_t kMaxQueuedFrames = 64;
 constexpr std::size_t kMaxQueuedBytes = 1024 * 1024;
+// The largest request is a settings document of a few kilobytes.
+constexpr int kMaxBodyBytes = 1024 * 1024;
+
+// The Content-Length value; -1 when it is not a number or above kMaxBodyBytes.
+int parseContentLength(std::string const& text)
+{
+    int value = 0;
+    auto const* const end = text.data() + text.size();
+    auto const [rest, error] = std::from_chars(text.data(), end, value);
+    return error == std::errc{} && rest == end && value >= 0 && value <= kMaxBodyBytes ? value : -1;
+}
 
 std::string wsFrame(std::string const& text)
 {
@@ -380,8 +392,14 @@ void HttpServer::handle(int fd)
         request.headers.emplace_back(name, value);
         if (name == "Content-Length" || name == "content-length")
         {
-            contentLength = std::stoi(value);
+            contentLength = parseContentLength(value);
         }
+    }
+    if (contentLength < 0)
+    {
+        sendAll(fd, "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        ::close(fd);
+        return;
     }
     while (static_cast<int>(body.size()) < contentLength)
     {
@@ -426,7 +444,20 @@ void HttpServer::handle(int fd)
         return;
     }
 
-    HttpResponse response = handler_ ? handler_(request) : HttpResponse{404, "text/plain", "not found", {}};
+    HttpResponse response{404, "text/plain", "not found", {}};
+    try
+    {
+        if (handler_)
+        {
+            response = handler_(request);
+        }
+    }
+    catch (std::exception const& ex)
+    {
+        // One bad request must not end the process (and with it the media).
+        log::error("http_request_failed", {{"path", request.path}, {"error", ex.what()}});
+        response = HttpResponse{500, "application/json", "{\"error\":\"internal error\"}", {}};
+    }
     std::ostringstream out;
     char const* reason = "OK";
     if (response.status == 400)
