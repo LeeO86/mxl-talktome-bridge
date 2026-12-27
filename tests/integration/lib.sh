@@ -1,6 +1,7 @@
 # Shared helpers for the integration tests. CURL can point at a restricted curl wrapper.
 CURL=${CURL:-curl}
 TTM_IMAGE=${TTM_IMAGE:-ghcr.io/thepoison606/talktome:v1.6.9@sha256:8be0e0bf437179d01298d790fcc7ddbf53380c03122803e8310c360942d6b44f}
+PREFIX=${PREFIX:-ttb} # of the container names
 NET=${NET:-ttbnet}
 SUBNET=${SUBNET:-172.30.77.0/24}
 TTM_IP=${TTM_IP:-172.30.77.10}

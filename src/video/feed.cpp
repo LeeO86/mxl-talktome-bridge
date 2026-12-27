@@ -31,6 +31,8 @@ namespace
 {
 constexpr int kOutWidth = 1280;
 constexpr int kOutHeight = 720;
+// Without a new picture for this long the slate replaces the last one.
+constexpr int kPictureTimeoutMs = 1000;
 } // namespace
 
 struct FeedVideo::Impl
@@ -337,7 +339,9 @@ void FeedVideo::Impl::run()
 
     std::map<std::string, std::unique_ptr<MxlDomain>> domains;
     MxlVideoReader reader;
+    std::string openDomain;
     std::string openFlow;
+    std::int64_t lastPictureMs = 0;
     std::int64_t lastOpenMs = 0;
     SwsContext* sws = nullptr;
     int swsW = 0;
@@ -356,15 +360,14 @@ void FeedVideo::Impl::run()
         pollRtcp();
         auto const [domainId, flowId] = source();
         auto const now = monoNowMs();
-        if (reader.isOpen() && (flowId != openFlow || reader.replaced()))
+        if (reader.isOpen() && (domainId != openDomain || flowId != openFlow || reader.replaced()))
         {
             reader.close();
-            openFlow.clear();
         }
         if (!reader.isOpen() && !flowId.empty() && now - lastOpenMs >= 500)
         {
             lastOpenMs = now;
-            auto const path = domainId.empty() ? std::string() : resolveDomainPath(env.mxlDomainScanPath, domainId);
+            auto const path = findFlowDomain(env.mxlDomainScanPath, domainId, flowId);
             if (!path.empty())
             {
                 auto& domain = domains[path];
@@ -381,7 +384,9 @@ void FeedVideo::Impl::run()
                 }
                 if (domain && reader.open(*domain, flowId))
                 {
+                    openDomain = domainId;
                     openFlow = flowId;
+                    lastPictureMs = now;
                     auto const f = reader.format();
                     index = 0;
                     keyframe.store(true);
@@ -392,9 +397,10 @@ void FeedVideo::Impl::run()
             }
         }
 
-        if (!reader.isOpen())
+        if (!reader.isOpen() || now - lastPictureMs >= kPictureTimeoutMs)
         {
-            // F11: no input: a black slate at 1 fps keeps the feed alive.
+            // F11: no input (no flow, or its writer stands still): a black slate at 1 fps keeps
+            // the feed alive and does not show an old picture as live.
             setState("slate");
             if (now - lastSlateMs >= 1000)
             {
@@ -408,7 +414,11 @@ void FeedVideo::Impl::run()
                 }
                 std::lock_guard const lock(mu);
                 ++stats.slateFrames;
+                keyframe.store(true);
             }
+        }
+        if (!reader.isOpen())
+        {
             std::this_thread::sleep_for(std::chrono::milliseconds(40));
             continue;
         }
@@ -450,6 +460,8 @@ void FeedVideo::Impl::run()
         index += static_cast<std::uint64_t>(step);
         if (!reader.view(grain, 0, &data, &size, &invalid) || invalid)
         {
+            std::lock_guard const lock(mu);
+            ++stats.missedGrains;
             continue;
         }
         std::size_t const stride = static_cast<std::size_t>((format.width + 47) / 48) * 128;
@@ -483,6 +495,7 @@ void FeedVideo::Impl::run()
             ++stats.encoderErrors;
             continue;
         }
+        lastPictureMs = now;
         ++fpsFrames;
         std::lock_guard const lock(mu);
         stats.state = "running";

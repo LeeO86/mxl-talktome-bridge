@@ -21,6 +21,7 @@ struct FeedVideoStats
     std::string error;
     std::uint64_t frames = 0;
     std::uint64_t slateFrames = 0;
+    std::uint64_t missedGrains = 0; // not there in time, or marked invalid
     std::uint64_t encoderErrors = 0;
     std::uint64_t keyframeRequests = 0;
     std::uint64_t rtpPackets = 0;
@@ -29,10 +30,10 @@ struct FeedVideoStats
 
 // Feed video, MXL → TalkToMe (SPECIFICATION.md F5, F11): reads a v210 flow, keeps 25 frames per
 // second from 50p (or one field per frame of 1080i25), scales to 1280×720, encodes H.264
-// Constrained Baseline (NVENC, else OpenH264 on the CPU), and sends RTP (packetization-mode 1,
-// 90 kHz, PT from the transport) to the feed's video send transport. Without input it sends a black
-// slate at 1 fps so the stream stays alive. On a picture loss indication (RTCP PLI) the next frame
-// is a keyframe. Runs on its own thread.
+// Constrained Baseline (NVENC, else OpenH264 on the CPU), and sends RTP (packetization-mode 1, 90
+// kHz, PT from the transport) to the feed's video send transport. Without input, or when no picture
+// came for a second, it sends a black slate at 1 fps so the stream stays alive. On a picture loss
+// indication (RTCP PLI) the next frame is a keyframe. Runs on its own thread.
 class FeedVideo
 {
 public:

@@ -70,16 +70,22 @@ std::vector<DomainRecord> scanDomains(std::string const& root)
     return found;
 }
 
-std::string resolveDomainPath(std::string const& root, std::string const& id)
+std::string findFlowDomain(std::string const& root, std::string const& domainId, std::string const& flowId)
 {
+    std::string mirror;
     for (auto const& domain : scanDomains(root))
     {
-        if (domain.id == id)
+        FlowFileId file;
+        if ((domainId.empty() || domain.id == domainId) && flowFileId(domain.path, flowId, &file))
         {
-            return domain.path;
+            if (!domain.mirror)
+            {
+                return domain.path;
+            }
+            mirror = domain.path;
         }
     }
-    return {};
+    return mirror;
 }
 
 std::string videoFlowJson(std::string const& id, std::string const& label, std::string const& group, VideoFormat const& format)

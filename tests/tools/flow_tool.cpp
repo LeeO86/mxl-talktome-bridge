@@ -1,11 +1,14 @@
 // Test helper for the acceptance tests (SPECIFICATION.md §9): writes tone bursts into an MXL audio
 // flow, or measures them on another flow.
 //
-//   ttb-flow-tool write <domain dir> <flow id> <seconds> [hz]
-//     Writes 48 kHz stereo float32: a tone during the first 300 ms of every TAI second, silence
-//     otherwise. Creates the domain and the flow if needed.
-//   ttb-flow-tool write-video <domain dir> <flow id> <seconds>
-//     Writes 1080p50 v210: grey with a white bar that moves one step per frame.
+//   ttb-flow-tool write <domain dir> <flow id> <seconds> [hz] [channels] [steady level dBFS]
+//     Writes 48 kHz float32 (default: stereo): a tone during the first 300 ms of every TAI second,
+//     silence otherwise; with a steady level the tone never stops. Creates the domain and the flow
+//     if needed.
+//   ttb-flow-tool write-video <domain dir> <flow id> <seconds> [WxH] [fps]
+//     Writes v210 (default: 1080p50): grey with a white bar that moves one step per frame.
+//     Both writers end cleanly on SIGTERM (MXL removes the flow); after SIGUSR1 the video writer
+//     marks its grains as invalid.
 //   ttb-flow-tool measure <domain dir> <flow id> <seconds> [threshold dBFS]
 //     Reads the flow in 10 ms blocks for <seconds> and prints one JSON line: the seconds in which a
 //     burst arrived, the median and max delay of its onset after the second boundary, the
@@ -16,6 +19,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -28,6 +32,8 @@ namespace
 {
 Rate const kRate{48000, 1};
 constexpr int kBlock = 480;
+volatile std::sig_atomic_t gStop = 0;
+volatile std::sig_atomic_t gInvalid = 0;
 
 void sleepUntilIndex(std::uint64_t index)
 {
@@ -39,43 +45,59 @@ void sleepUntilIndex(std::uint64_t index)
     }
 }
 
-// The domain id is the folder name (the test makes /Volumes/mxl/<uuid>).
+// The id of an existing domain, else the folder name (the test makes /Volumes/mxl/<uuid>).
 std::string idOf(std::string const& dir)
 {
     auto const slash = dir.find_last_of('/');
+    for (auto const& domain : scanDomains(slash == std::string::npos ? "." : dir.substr(0, slash)))
+    {
+        if (domain.path == dir)
+        {
+            return domain.id;
+        }
+    }
     return slash == std::string::npos ? dir : dir.substr(slash + 1);
 }
 
-int write(std::string const& dir, std::string const& flow, int seconds, double hz)
+int write(std::string const& dir, std::string const& flow, int seconds, double hz, int channels, double steadyDb)
 {
     MxlDomain domain(dir, idOf(dir), 200'000'000, true);
-    MxlAudioWriter writer(domain, flow, "ttb test tone", "ttb-test:Audio", 2);
+    MxlAudioWriter writer(domain, flow, "ttb test tone", "ttb-test:Audio", channels);
     std::uint64_t index = (grainIndexNow(kRate) / kBlock + 1) * kBlock;
     std::uint64_t const end = index + static_cast<std::uint64_t>(seconds) * 48000;
-    std::vector<float> buf(kBlock * 2);
-    while (index < end)
+    std::vector<float> buf(static_cast<std::size_t>(kBlock * channels));
+    bool const steady = steadyDb <= 0;
+    double const peak = steady ? std::sqrt(2.0) * std::pow(10.0, steadyDb / 20.0) : 0.25;
+    while (index < end && gStop == 0)
     {
         sleepUntilIndex(index + kBlock);
+        if (auto const now = grainIndexNow(kRate); now > index + 48000)
+        {
+            index = now / kBlock * kBlock; // was paused: go on at now
+        }
         for (int i = 0; i < kBlock; ++i)
         {
             std::uint64_t const s = index + static_cast<std::uint64_t>(i);
-            bool const on = (s % 48000) < 14400; // 300 ms
-            float const v = on ? 0.25F * static_cast<float>(std::sin(2 * M_PI * hz * static_cast<double>(s % 48000) / 48000.0)) : 0.0F;
-            buf[static_cast<std::size_t>(2 * i)] = v;
-            buf[static_cast<std::size_t>(2 * i + 1)] = v;
+            bool const on = steady || (s % 48000) < 14400; // 300 ms
+            float const v = on ? static_cast<float>(peak * std::sin(2 * M_PI * hz * static_cast<double>(s % 48000) / 48000.0)) : 0.0F;
+            std::fill_n(buf.begin() + i * channels, channels, v);
         }
-        writer.write(index + kBlock, buf.data(), kBlock, 2);
+        writer.write(index + kBlock, buf.data(), kBlock, channels);
         index += kBlock;
     }
     return 0;
 }
 
-int writeVideo(std::string const& dir, std::string const& flow, int seconds)
+int writeVideo(std::string const& dir, std::string const& flow, int seconds, int width, int height, int fps)
 {
     MxlDomain domain(dir, idOf(dir), 200'000'000, true);
-    VideoFormat format; // 1920x1080p50 by default
+    VideoFormat format;
+    format.width = width;
+    format.height = height;
+    format.rate.num = fps;
+    format.rate.den = 1;
     MxlVideoWriter writer(domain, flow, "ttb test video", "ttb-test:Video", format);
-    Rate const rate{50, 1};
+    Rate const rate{fps, 1};
     std::size_t const stride = static_cast<std::size_t>((format.width + 47) / 48) * 128;
     std::vector<std::uint8_t> grain(stride * static_cast<std::size_t>(format.height));
     // One v210 block (6 pixels) of a grey level: Cb Y Cr / Y Cb Y / Cr Y Cb / Y Cr Y, 10 bit each.
@@ -91,14 +113,18 @@ int writeVideo(std::string const& dir, std::string const& flow, int seconds)
         }
     };
     std::uint64_t index = grainIndexNow(rate) + 1;
-    std::uint64_t const end = index + static_cast<std::uint64_t>(seconds) * 50;
-    while (index < end)
+    std::uint64_t const end = index + static_cast<std::uint64_t>(seconds) * static_cast<std::uint64_t>(fps);
+    while (index < end && gStop == 0)
     {
         auto const due = grainTimeNs(rate, index + 1);
         auto const now = taiNowNs();
         if (due > now)
         {
             std::this_thread::sleep_for(std::chrono::nanoseconds(due - now));
+        }
+        if (auto const head = grainIndexNow(rate); head > index + static_cast<std::uint64_t>(fps))
+        {
+            index = head; // was paused: go on at now
         }
         int const bar = static_cast<int>(index % 320);
         for (int row = 0; row < format.height; ++row)
@@ -109,7 +135,7 @@ int writeVideo(std::string const& dir, std::string const& flow, int seconds)
                 block(line + b * 16, (b >= bar && b < bar + 8) ? 940 : 300);
             }
         }
-        writer.write(index, grain.data(), grain.size(), false);
+        writer.write(index, grain.data(), grain.size(), gInvalid != 0);
         ++index;
     }
     return 0;
@@ -190,15 +216,24 @@ int main(int argc, char** argv)
         return 64;
     }
     std::string const cmd = argv[1];
+    std::signal(SIGTERM, [](int) { gStop = 1; });
+    std::signal(SIGUSR1, [](int) { gInvalid = 1; });
     try
     {
         if (cmd == "write")
         {
-            return write(argv[2], argv[3], std::atoi(argv[4]), argc > 5 ? std::atof(argv[5]) : 1000.0);
+            return write(argv[2], argv[3], std::atoi(argv[4]), argc > 5 ? std::atof(argv[5]) : 1000.0, argc > 6 ? std::atoi(argv[6]) : 2,
+                argc > 7 ? std::atof(argv[7]) : 1.0);
         }
         if (cmd == "write-video")
         {
-            return writeVideo(argv[2], argv[3], std::atoi(argv[4]));
+            int width = 1920;
+            int height = 1080;
+            if (argc > 5)
+            {
+                std::sscanf(argv[5], "%dx%d", &width, &height);
+            }
+            return writeVideo(argv[2], argv[3], std::atoi(argv[4]), width, height, argc > 6 ? std::atoi(argv[6]) : 50);
         }
         if (cmd == "measure")
         {

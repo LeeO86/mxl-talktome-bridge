@@ -48,6 +48,8 @@ jobs:
       - run: gunzip -c image.tar.gz | docker load
       - name: Start, ready, SIGTERM, deregistered, domain removed
         run: tests/integration/lifecycle.sh mxl-talktome-bridge:ci
+      - name: Source flows paused, deleted and replaced
+        run: tests/integration/reopen.sh mxl-talktome-bridge:ci
 
   talktome:
     needs: image

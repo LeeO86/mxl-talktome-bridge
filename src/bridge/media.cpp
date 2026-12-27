@@ -178,30 +178,8 @@ void MediaEngine::openInputs()
             c->stats.inputOpen.store(c->reader.isOpen());
             continue;
         }
-        // The flow's domain: the activation's domain id, else the scan root's domains in turn.
-        std::vector<std::string> paths;
-        if (!c->flows.audioDomainId.empty())
+        if (auto const path = findFlowDomain(env_.mxlDomainScanPath, c->flows.audioDomainId, c->flows.audioFlowId); !path.empty())
         {
-            auto const path = resolveDomainPath(env_.mxlDomainScanPath, c->flows.audioDomainId);
-            if (!path.empty())
-            {
-                paths.push_back(path);
-            }
-        }
-        else
-        {
-            for (auto const& d : scanDomains(env_.mxlDomainScanPath))
-            {
-                paths.push_back(d.path);
-            }
-        }
-        for (auto const& path : paths)
-        {
-            FlowFileId file;
-            if (!flowFileId(path, c->flows.audioFlowId, &file))
-            {
-                continue;
-            }
             auto& domain = inputDomains_[path];
             if (!domain)
             {
@@ -212,16 +190,13 @@ void MediaEngine::openInputs()
                 catch (std::exception const& ex)
                 {
                     log::warn("mxl_domain_open_failed", {{"path", path}, {"error", ex.what()}});
-                    inputDomains_.erase(path);
-                    continue;
                 }
             }
-            if (c->reader.open(*domain, c->flows.audioFlowId))
+            if (domain && c->reader.open(*domain, c->flows.audioFlowId))
             {
                 c->openedDomain = c->flows.audioDomainId;
                 c->openedFlow = c->flows.audioFlowId;
                 log::info("talk_input_open", {{"channel", std::to_string(c->flows.number)}, {"flow", c->flows.audioFlowId}, {"channels", std::to_string(c->reader.channels())}});
-                break;
             }
         }
         c->stats.inputOpen.store(c->reader.isOpen());

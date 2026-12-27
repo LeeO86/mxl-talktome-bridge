@@ -3,6 +3,25 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses semantic versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- Feed video: when the source stood still (its writer paused, or was killed and left its files), the
+  feed kept showing the last picture as if it were live. Now the black slate comes after 1 s, and
+  the picture comes back by itself.
+- Feed video: a new IS-05 connection to the same flow id in another MXL domain was ignored; the feed
+  stayed on the old domain.
+- When two MXL domains have the same id (a mirror can carry the id of its origin), the bridge looked
+  only into one of them and could miss the flow. Now it takes the one that holds the flow, a mirror
+  only when no other has it.
+
+### Added
+
+- Metric `feed_video_missed_grains_total` (and `missed_grains` in `/api/v1/status`): grains of the
+  feed's MXL video that were not there in time or marked invalid.
+- Integration test `reopen.sh`: 19 cases of paused, deleted and replaced source flows.
+
 ## [1.1.0] - 2026-12-06
 
 ### Added

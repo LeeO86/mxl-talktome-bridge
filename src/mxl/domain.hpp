@@ -28,7 +28,9 @@ struct DomainRecord
 };
 
 std::vector<DomainRecord> scanDomains(std::string const& root);
-std::string resolveDomainPath(std::string const& root, std::string const& id);
+// The folder of the domain that holds the flow ("" = none; an empty domain id = any domain). A
+// mirror can carry its origin's id, so every domain with the id is looked at, mirrors last.
+std::string findFlowDomain(std::string const& root, std::string const& domainId, std::string const& flowId);
 // GET /api/v1/domains: each domain's label and its flows (<id>.mxl-flow/flow_def.json) with
 // label, media type and format. `ownId` marks this process's output domain.
 std::string domainsJson(std::vector<DomainRecord> const& domains, std::string const& ownId);
