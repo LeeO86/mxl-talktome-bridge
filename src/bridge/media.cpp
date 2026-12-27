@@ -30,6 +30,8 @@ struct MediaEngine::Channel
     MxlAudioReader reader;
     std::string openedDomain;
     std::string openedFlow;
+    std::string openedPath;
+    std::int64_t lastSearchMs = 0; // last signal or last look for a live flow in another domain
     std::vector<float> input; // this tick's talk input, stereo, kBlock frames
     bool inputValid = false;
     std::vector<float> output; // this tick's return, stereo
@@ -167,7 +169,18 @@ void MediaEngine::openInputs()
     {
         bool const wanted = !c->flows.audioFlowId.empty();
         bool const same = c->openedDomain == c->flows.audioDomainId && c->openedFlow == c->flows.audioFlowId;
-        if (c->reader.isOpen() && (!wanted || !same || c->reader.replaced()))
+        bool moved = false;
+        if (c->inputValid)
+        {
+            c->lastSearchMs = now;
+        }
+        else if (wanted && same && c->reader.isOpen() && now - c->lastSearchMs >= 1000)
+        {
+            // No signal: the live flow can be in another domain with the same id now.
+            c->lastSearchMs = now;
+            moved = findFlowDomain(env_.mxlDomainScanPath, c->flows.audioDomainId, c->flows.audioFlowId, c->openedPath) != c->openedPath;
+        }
+        if (c->reader.isOpen() && (!wanted || !same || moved || c->reader.replaced()))
         {
             c->reader.close();
             c->openedDomain.clear();
@@ -196,6 +209,8 @@ void MediaEngine::openInputs()
             {
                 c->openedDomain = c->flows.audioDomainId;
                 c->openedFlow = c->flows.audioFlowId;
+                c->openedPath = path;
+                c->lastSearchMs = now;
                 log::info("talk_input_open", {{"channel", std::to_string(c->flows.number)}, {"flow", c->flows.audioFlowId}, {"channels", std::to_string(c->reader.channels())}});
             }
         }

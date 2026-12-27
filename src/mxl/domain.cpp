@@ -70,22 +70,60 @@ std::vector<DomainRecord> scanDomains(std::string const& root)
     return found;
 }
 
-std::string findFlowDomain(std::string const& root, std::string const& domainId, std::string const& flowId)
+// Whether the flow's newest grain or sample is less than 500 ms old. The files of a dead flow stay on
+// disk, so that the flow is there does not say that it is alive.
+static bool flowIsLive(std::string const& domainPath, std::string const& flowId)
 {
-    std::string mirror;
+    bool live = false;
+#if TTB_WITH_MXL
+    auto* const instance = mxlCreateInstance(domainPath.c_str(), nullptr);
+    if (instance == nullptr)
+    {
+        return false;
+    }
+    mxlFlowReader reader = nullptr;
+    mxlFlowInfo info{};
+    if (mxlCreateFlowReader(instance, flowId.c_str(), nullptr, &reader) == MXL_STATUS_OK)
+    {
+        live = mxlFlowReaderGetInfo(reader, &info) == MXL_STATUS_OK && info.runtime.headIndex != MXL_UNDEFINED_INDEX &&
+               mxlIndexToTimestamp(&info.config.common.grainRate, info.runtime.headIndex) + 500'000'000ULL > mxlGetTime();
+        mxlReleaseFlowReader(instance, reader);
+    }
+    mxlDestroyInstance(instance);
+#else
+    (void)domainPath;
+    (void)flowId;
+#endif
+    return live;
+}
+
+std::string findFlowDomain(std::string const& root, std::string const& domainId, std::string const& flowId, std::string const& current)
+{
+    std::vector<DomainRecord> holders;
     for (auto const& domain : scanDomains(root))
     {
         FlowFileId file;
         if ((domainId.empty() || domain.id == domainId) && flowFileId(domain.path, flowId, &file))
         {
-            if (!domain.mirror)
-            {
-                return domain.path;
-            }
-            mirror = domain.path;
+            holders.push_back(domain);
         }
     }
-    return mirror;
+    if (holders.size() < 2)
+    {
+        return holders.empty() ? current : holders.front().path;
+    }
+    std::string best;
+    int bestScore = -1;
+    for (auto const& domain : holders)
+    {
+        int const score = (flowIsLive(domain.path, flowId) ? 4 : 0) + (domain.path == current ? 2 : 0) + (domain.mirror ? 0 : 1);
+        if (score > bestScore)
+        {
+            best = domain.path;
+            bestScore = score;
+        }
+    }
+    return best;
 }
 
 std::string videoFlowJson(std::string const& id, std::string const& label, std::string const& group, VideoFormat const& format)

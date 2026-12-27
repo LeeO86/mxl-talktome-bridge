@@ -35,6 +35,11 @@ def status():
     return user["input_db"], video
 
 
+def opens():
+    log = subprocess.run(["docker", "logs", BRIDGE], capture_output=True, text=True)
+    return sum("_input_open" in line for line in (log.stdout + log.stderr).splitlines())
+
+
 def domain(which, extra=""):
     path = f"{ROOT}/{which[0]}"
     sh(f"mkdir -p {path}; [ -e {path}/domain_def.json ] || echo '{{\"id\":\"{which[1]}\",\"label\":\"\",\"description\":\"\",\"tags\":{{}}{extra}}}' >{path}/domain_def.json")
@@ -208,6 +213,24 @@ for name in ("aaa", "zzz"):
 start(CAM1, end("TERM"))
 route(CAM1)
 back("a second domain with the same id, without the flow")
+
+# The source moves between two domains with the same id, without a new route. The writer of the old
+# one is killed: its files stay, but nothing is written into them.
+for name, which in (
+    ("origin dead, flow live in the mirror", ("aaa", CAM1[1])),
+    ("mirror dead, flow live in the origin again", CAM1),
+    ("origin and first mirror dead, flow live in the second mirror", ("zzz", CAM1[1])),
+):
+    stop("KILL")
+    opened = opens()
+    away(name, 4)
+    if opens() != opened:
+        print(f"FAIL {name}: changed between dead copies")
+        failed.append(name + " (dead copies)")
+    start(which)
+    back(name)
+late = curl(WEB + "/api/v1/status")["media_ticks_late"]
+print(f"     late media ticks in all cases: {late:.0f}")
 
 print(f"{len(failed)} failed" if failed else "all cases passed")
 sys.exit(1 if failed else 0)

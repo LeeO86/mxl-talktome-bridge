@@ -341,6 +341,7 @@ void FeedVideo::Impl::run()
     MxlVideoReader reader;
     std::string openDomain;
     std::string openFlow;
+    std::string openPath;
     std::int64_t lastPictureMs = 0;
     std::int64_t lastOpenMs = 0;
     SwsContext* sws = nullptr;
@@ -364,6 +365,16 @@ void FeedVideo::Impl::run()
         {
             reader.close();
         }
+        if (reader.isOpen() && now - lastPictureMs >= kPictureTimeoutMs && now - lastOpenMs >= 1000)
+        {
+            // No picture: the live flow can be in another domain with the same id now.
+            lastOpenMs = now;
+            if (findFlowDomain(env.mxlDomainScanPath, domainId, flowId, openPath) != openPath)
+            {
+                reader.close();
+                lastOpenMs = 0;
+            }
+        }
         if (!reader.isOpen() && !flowId.empty() && now - lastOpenMs >= 500)
         {
             lastOpenMs = now;
@@ -386,6 +397,7 @@ void FeedVideo::Impl::run()
                 {
                     openDomain = domainId;
                     openFlow = flowId;
+                    openPath = path;
                     lastPictureMs = now;
                     auto const f = reader.format();
                     index = 0;
