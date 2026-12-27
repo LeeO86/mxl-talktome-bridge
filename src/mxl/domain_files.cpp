@@ -82,18 +82,23 @@ bool removeOwnDomain(std::string const& path, std::string const& id)
     {
         return false;
     }
-    auto const def = std::filesystem::path(path) / "domain_def.json";
-    if (std::filesystem::exists(def))
+    std::string parseError;
+    auto const existing = json::fieldString(json::parse(readText(std::filesystem::path(path) / "domain_def.json"), &parseError), "id", "");
+    if (existing != id)
     {
-        std::string parseError;
-        auto const existing = json::fieldString(json::parse(readText(def), &parseError), "id", "");
-        if (existing != id)
+        log::error("mxl_domain_cleanup_refused", {{"path", path}, {"existing", existing}, {"wanted", id}});
+        return false;
+    }
+    std::error_code ec;
+    // Another domain inside: the path is the MXL root or a parent of it, not only our domain.
+    for (auto const& entry : std::filesystem::directory_iterator(path, ec))
+    {
+        if (std::filesystem::exists(entry.path() / "domain_def.json", ec))
         {
-            log::error("mxl_domain_cleanup_refused", {{"path", path}, {"existing", existing}, {"wanted", id}});
+            log::error("mxl_domain_cleanup_refused", {{"path", path}, {"contains", entry.path().string()}});
             return false;
         }
     }
-    std::error_code ec;
     std::filesystem::remove_all(path, ec);
     if (ec)
     {

@@ -51,6 +51,8 @@ if(TTB_BUILD_TESTS)
         tests/unit/test_tally.cpp
         tests/unit/test_h264.cpp
         tests/unit/test_volume.cpp
+        tests/unit/test_domain.cpp
+        src/mxl/domain_files.cpp
     )
     target_link_libraries(unit-tests PRIVATE ttb-core)
     add_test(NAME unit-tests COMMAND unit-tests)
