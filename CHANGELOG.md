@@ -13,14 +13,15 @@ All notable changes to this project are documented here. The format follows
 - Feed video: a new IS-05 connection to the same flow id in another MXL domain was ignored; the feed
   stayed on the old domain.
 - When two MXL domains have the same id (a mirror can carry the id of its origin), the bridge looked
-  only into one of them and could miss the flow. Now it takes the one that holds the flow, a mirror
-  only when no other has it.
+  only into one of them and could miss the flow. Now it takes the one with the live
+  flow (newest data younger than 500 ms), and looks again once per second while an input has no
+  signal: a source can move between the two, and the files of the dead flow stay on disk.
 
 ### Added
 
 - Metric `feed_video_missed_grains_total` (and `missed_grains` in `/api/v1/status`): grains of the
   feed's MXL video that were not there in time or marked invalid.
-- Integration test `reopen.sh`: 19 cases of paused, deleted and replaced source flows.
+- Integration test `reopen.sh`: 22 cases of paused, deleted, replaced and moved source flows.
 
 ## [1.1.0] - 2026-12-06
 
