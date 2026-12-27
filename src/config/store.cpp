@@ -79,8 +79,19 @@ bool writeFileAtomic(std::string const& path, std::string const& text, unsigned 
         }
         done += static_cast<std::size_t>(n);
     }
-    ::fsync(fd);
-    ::close(fd);
+    // A full or broken volume can show up only here: then the old file stays.
+    bool const synced = ::fsync(fd) == 0;
+    int const syncError = errno;
+    bool const closed = ::close(fd) == 0;
+    if (!synced || !closed)
+    {
+        if (error != nullptr)
+        {
+            *error = "cannot write " + tmp + ": " + std::strerror(synced ? errno : syncError);
+        }
+        ::unlink(tmp.c_str());
+        return false;
+    }
     if (::rename(tmp.c_str(), path.c_str()) != 0)
     {
         ::unlink(tmp.c_str());
@@ -101,7 +112,11 @@ bool SettingsStore::load(std::string* error)
 {
     ::mkdir(dir_.c_str(), 0755);
     std::string text;
-    readFile(dir_ + "/bridge.json", &text);
+    if (!readFile(dir_ + "/bridge.json", &text) && ::access((dir_ + "/bridge.json").c_str(), F_OK) == 0)
+    {
+        *error = "cannot read " + dir_ + "/bridge.json";
+        return false;
+    }
     ConfigError err;
     auto settings = parseSettings(text, channels_, err);
     if (!err.empty())
@@ -122,7 +137,8 @@ bool SettingsStore::load(std::string* error)
         settings_ = settings;
         token_ = trim(token);
     }
-    return save(settings, error);
+    // Only a new bridge id has to be written; a full volume does not stop a start with good state.
+    return !newId || save(settings, error);
 }
 
 BridgeSettings SettingsStore::get() const
@@ -133,6 +149,8 @@ BridgeSettings SettingsStore::get() const
 
 bool SettingsStore::update(std::function<void(BridgeSettings&)> const& change, std::string* error)
 {
+    // One update at a time up to the rename, so the last change is also the one in the file.
+    std::lock_guard const saving(saveMu_);
     BridgeSettings copy;
     {
         std::lock_guard const lock(mu_);

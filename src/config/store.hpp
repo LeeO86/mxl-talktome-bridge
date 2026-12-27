@@ -9,7 +9,7 @@
 namespace ttb
 {
 // CONFIG_DIR/bridge.json (the settings the platform saves and restores) and CONFIG_DIR/bridge-token
-// (the per-bridge token, mode 0600, never exported). Writes are atomic (temp file + rename).
+// (the per-bridge token, mode 0600, never exported). Writes are atomic (temp file, sync, rename).
 class SettingsStore
 {
 public:
@@ -32,6 +32,7 @@ private:
 
     std::string dir_;
     int channels_;
+    std::mutex saveMu_; // held over an update and its save
     mutable std::mutex mu_;
     BridgeSettings settings_;
     std::string token_;

@@ -83,11 +83,14 @@ struct ChannelSettings
     // both sides) or two (a stereo pair).
     std::vector<int> audioChannels{1, 2};
     NoInputMode noInput = NoInputMode::Silence;
-    // IS-05 active state of the channel's receivers: MXL domain and flow ids ("" = not connected).
+    // IS-05 active state of the channel's receivers: MXL domain and flow ids ("" = not
+    // connected) and the NMOS sender id ("" = not given).
     std::string audioDomainId;
     std::string audioFlowId;
+    std::string audioSenderId;
     std::string videoDomainId;
     std::string videoFlowId;
+    std::string videoSenderId;
 };
 
 // One tally mapping: TSL index (0-based) → TalkToMe user login name (F12). Order = priority.

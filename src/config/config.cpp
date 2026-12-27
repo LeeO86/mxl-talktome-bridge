@@ -403,6 +403,8 @@ BridgeSettings parseSettings(std::string const& text, int channels, ConfigError&
                     c.audioFlowId = json::fieldString(item, "audio_flow_id");
                     c.videoDomainId = json::fieldString(item, "video_domain_id");
                     c.videoFlowId = json::fieldString(item, "video_flow_id");
+                    c.audioSenderId = json::fieldString(item, "audio_sender_id");
+                    c.videoSenderId = json::fieldString(item, "video_sender_id");
                     if (c.number < 1)
                     {
                         error.messages.push_back("bridge.json: channels[].number must be 1 or more");
@@ -467,6 +469,8 @@ std::string settingsJson(BridgeSettings const& s)
         o["audio_flow_id"] = picojson::value(c.audioFlowId);
         o["video_domain_id"] = picojson::value(c.videoDomainId);
         o["video_flow_id"] = picojson::value(c.videoFlowId);
+        o["audio_sender_id"] = picojson::value(c.audioSenderId);
+        o["video_sender_id"] = picojson::value(c.videoSenderId);
         channels.emplace_back(o);
     }
     root["channels"] = picojson::value(channels);
