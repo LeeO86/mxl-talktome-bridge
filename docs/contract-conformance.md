@@ -49,10 +49,10 @@ Class: **gateway** (intercom to and from MXL), per production.
 
 | Id | Status | Evidence |
 | --- | --- | --- |
-| MF-MXL-1 | met | `findFlowDomain`; `reopen.sh`: domains that appear later, and two domains with one id |
+| MF-MXL-1 | met | `findFlowDomain`; `reopen.sh`: domains that appear later, and two domains with one id (origin and mirror): the live flow is taken |
 | MF-MXL-2 | met | `ensureDomain`; `lifecycle.sh` |
 | MF-MXL-3 | met | `mxl_domain_id_mismatch`, exit 78 (code) |
-| MF-MXL-4 | met | only the return flows are written, all into the own domain |
+| MF-MXL-4 | met | only the return flows are written, all into the own domain; a directory with another id ends the start with 78 |
 | MF-MXL-5 | met | `domain_def.json` and `options.json` are written only when they are missing |
 | MF-MXL-6 | met | no hostIPC in the examples; the integration tests run without it |
 | MF-MXL-7 | met | `audio/float32` out; `audio/float32` and `video/v210` in |
@@ -60,7 +60,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-MXL-9 | gap | configurable, default 200 ms, but under an older name |
 | MF-MXL-10 | met | README, Resources |
 | MF-MXL-11 | met | 480 samples, the size of every commit (`src/mxl/domain.cpp`) |
-| MF-MXL-12 | met | `reopen.sh`, 19 cases: paused, killed, deleted, replaced (other channel count, raster, rate), other domain |
+| MF-MXL-12 | met | `reopen.sh`, 22 cases: paused, killed, deleted, replaced (other channel count, raster, rate), moved to another domain |
 | MF-MXL-13 | met | silence or slate; `feed_video_missed_grains_total`, `input_missing` per port |
 | MF-MXL-14 | met | audio: `TALK_READ_OFFSET_MS`. Deviation: the feed video reads a fixed 2 grains behind |
 | MF-MXL-15 | met | commit in `docker/Dockerfile` |
@@ -116,7 +116,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 | --- | --- | --- |
 | MF-NET-1 | met | README, Ports; the NMOS WebSocket is `NMOS_PORT + 1` |
 | MF-NET-2 | met | every port has a setting. Two instances in one network namespace are not tested |
-| MF-NET-3 | met | `src/main.cpp`, exit 75 (code) |
+| MF-NET-3 | met | run with a used web port: exit 75 |
 | MF-NET-4 | met | the tests run on an isolated bridge network |
 | MF-NET-5 | met | TSL input is off by default |
 | MF-NET-6 | n/a | no listener is only for inside the container |
@@ -132,14 +132,14 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-HLT-3 | met | `nmos_state.py` runs without TalkToMe |
 | MF-HLT-4 | met | one thread per request, slow WebSocket clients are closed (`src/ops/httpserver.cpp`); not measured under full load |
 | MF-HLT-5 | n/a | the start takes about a second |
-| MF-HLT-6 | met | README, Exit codes; 78 and 143 seen in runs, 75 in the code |
+| MF-HLT-6 | met | README, Exit codes; 75, 78 and 143 seen in runs |
 
 ## 8 Shutdown
 
 | Id | Status | Evidence |
 | --- | --- | --- |
 | MF-SHD-1 | met | `lifecycle.sh`, also with a TalkToMe that does not answer |
-| MF-SHD-2 | met | `removeOwnDomain` checks the id |
+| MF-SHD-2 | met | `removeOwnDomain` reads the id again and refuses when another domain is inside; unit test |
 | MF-SHD-3 | met | no child processes; the TalkToMe calls end with the time limit |
 | MF-SHD-4 | met | the time limit ends the process. A registry that hangs is not tested |
 | MF-SHD-5 | met | `nmos_state.py`: SIGKILL and start |

@@ -359,6 +359,29 @@ Lab results (TalkToMe 1.6.9, one host):
 | Return while TalkToMe restarts | written without a gap (silence) |
 | Feed video, 1080p50 in | 25 fps; `h264_nvenc` on an NVIDIA A16, `libopenh264` without GPU; TalkToMe receives the video RTP |
 
+## Resources
+
+One MXL flow is written per channel (`CHANNELS`, default 4): the return, `audio/float32`, 48 kHz,
+stereo, with `MXL_HISTORY_DURATION` of history (200 ms). With 4 channels the own domain takes 0.7 MB
+of shared memory. A return flow never changes its format, so no setting changes a flow id except
+`NMOS_SEED`.
+
+Labels, for a channel with the label `L` (changing the label changes them, planned connections use
+them): sender `L TalkToMe return`, receivers `L to TalkToMe (audio)` and
+`L to TalkToMe (feed video)`; group hints `L:Return`, `L:Talk`, `L:Feed video`. Give every channel its
+own label, otherwise these are not unique.
+
+Measured with `docker stats` on an Intel Xeon Gold 6136 (3.0 GHz), 100 % = one thread; the writers of
+the test ran in the same container, so the bridge itself needs less:
+
+| Load | CPU | Memory |
+| --- | --- | --- |
+| No TalkToMe, 4 channels | 2 % | 11 MB |
+| 2 user ports with sessions, no video | 3–8 % | 13 MB |
+| 1 user port and 1 feed, 1080p50 in, OpenH264 | 27–71 % | 30–150 MB |
+
+A GPU is optional (`VIDEO_ENCODER`). Its memory need is not measured.
+
 ## Volume
 
 The return mix applies TalkToMe's volumes the same way TalkToMe's own bridge client does:

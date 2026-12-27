@@ -59,6 +59,8 @@ All notable changes to this project are documented here. The format follows
 - A new channel label reaches the NMOS node and the registry at once, not only after a restart.
 - `bridge.json`: a failed sync (full volume) keeps the old file, a start with an existing file does
   not write, and a file that cannot be read is an error instead of a new bridge id.
+- `MXL_CLEANUP_ON_EXIT` does not remove a directory that has no `domain_def.json` with the own id, or
+  that contains another MXL domain (for example an output domain set to the MXL root by mistake).
 - `process_cpu_seconds_total` is no longer rounded to six digits.
 
 ### Added
