@@ -70,7 +70,7 @@ the mix-minus option and the tally mapping can also be changed in the web UI or 
 | `NMOS_LABEL` | empty | Node and device label |
 | `NMOS_TAGS` | `{}` | NMOS tags as JSON (tag name → array of strings) on the node and device |
 | `NMOS_REGISTRY_ADDRESS`, `NMOS_REGISTRY_PORT` | empty, `0` | Static registry; empty = no registration |
-| `NMOS_QUERY_ADDRESS`, `NMOS_QUERY_PORT` | registry address, registry port + 1 | Query API, used by `/readyz` |
+| `NMOS_QUERY_ADDRESS`, `NMOS_QUERY_PORT` | registry address, registry port + 1 | Query API: asked every second whether the node is listed (`/readyz`, metric) |
 | `NMOS_DNS_SD` | `false` | `false` switches DNS-SD browsing and mDNS off |
 | `MXL_DOMAIN_SCAN_PATH` | `/Volumes/mxl` | MXL root; input flows are looked up below it |
 | `MXL_OUTPUT_DOMAIN_ID` | from `NMOS_SEED` | Own output domain id |
@@ -142,31 +142,39 @@ bridge looks a name up once per transport.
 | 143 | Ended by SIGTERM |
 
 On SIGTERM, within `SHUTDOWN_TIMEOUT_S`: the media stops and the MXL readers and writers are
-released, the TalkToMe sessions are closed and the bridge disconnects, the NMOS node is
-deregistered, the own output domain is removed (with `MXL_CLEANUP_ON_EXIT`), and the process ends
-with 143.
+released, the NMOS node is deregistered, the own output domain is removed (with
+`MXL_CLEANUP_ON_EXIT`), and the process ends with 143. The TalkToMe sessions are closed at the same
+time, so a TalkToMe that does not answer cannot leave the node or the domain behind.
 
 ## API
 
 | Method and path | Meaning |
 | --- | --- |
 | `GET /livez` | 200 while the process runs |
-| `GET /readyz` | 200 when announced to TalkToMe, every assigned port has a session, the node is registered (Query API) and the MXL root exists; else 503 with the reasons |
+| `GET /readyz` | 200 when the MXL return flows exist and the node was registered once since the start (with a registry); before that 503 with `reason`. It does not wait for TalkToMe or for inputs, and a registry lost later keeps the 200. The body always shows `announced`, `talktome_reachable`, `ports_ready`, `nmos_registered`, `mxl` and `timing_trusted` |
 | `GET /metrics` | Prometheus metrics |
 | `GET /` | Web UI |
 | `GET /api/v1/info` | Version and tested TalkToMe versions |
 | `GET /api/v1/status` | Bridge, ports (session, talk state, levels, who it hears with `via` and `gain`, jitter buffers, feed video), channels, tally |
 | `GET /api/v1/nmos` | NMOS node, device, domain and resource ids |
-
-The NMOS node serves IS-04 v1.3 and IS-05 v1.2 only (the MXL transport needs IS-05 v1.2); the
-device advertises one `urn:x-nmos:control:sr-ctrl/v1.2` control.
 | `POST /api/v1/ports/{n}/talk` | Body `{"action":"on"\|"off"\|"latch"}`. `{n}` is a port id (`user-12`) or the channel number of the port's input. 404 unknown port, 409 feed port |
 | `GET /api/v1/settings` | The settings (`bridge.json` without secrets) |
 | `PUT /api/v1/settings` | Changes labels, `audio_channels`, `no_input`, `exclude_own_ports` and `tally` (keys left out stay as they are) |
 | `GET /api/v1/config/export` | One JSON document with the settings, `secrets_included: false` |
-| `POST /api/v1/config/import` | Restores an export (settings only; IS-05 state and secrets are not taken from it) |
+| `POST /api/v1/config/import` | Restores an export (settings only; IS-05 state and secrets are not taken from it). Keys left out stay as they are. It is not refused while ports talk and takes effect at once |
 | `PUT /api/v1/talktome/api-key` | Body `{"api_key":"…"}`: sets the key when it does not come from the environment (write-only) |
 | `GET /api/v1/talktome/directory?production_id=N` | TalkToMe's productions and the users of production N (0 = primary), read live with the companion API key: `{"available", "productions": [{id, name}], "users": [{id, name}]}`, or `available: false` with `reason` and `error` |
+
+The NMOS node serves IS-04 v1.3 and IS-05 v1.2 only (the MXL transport needs IS-05 v1.2); the
+device advertises one `urn:x-nmos:control:sr-ctrl/v1.2` control.
+
+Metrics to watch besides the media counters (all start with `mxl_talktome_bridge_`): `nmos_registered`
+(the registry lists the node), `talktome_reachable` (TalkToMe answers), `announced`, and
+`timing_trusted` (the host's TAI offset is 37 s; when it is not, every MXL time is wrong and the log
+has `timing_untrusted`).
+
+[docs/contract-conformance.md](docs/contract-conformance.md) lists which requirements of the media
+function contract the bridge meets, and which it does not yet.
 
 ## Web UI
 
@@ -196,7 +204,8 @@ browser's light or dark theme.
   "bridge_id": "…",
   "exclude_own_ports": false,
   "channels": [{ "number": 1, "label": "IFB 1", "audio_channels": [1, 2], "no_input": "silence",
-                 "audio_domain_id": "…", "audio_flow_id": "…", "video_domain_id": "", "video_flow_id": "" }],
+                 "audio_domain_id": "…", "audio_flow_id": "…", "audio_sender_id": "…",
+                 "video_domain_id": "", "video_flow_id": "", "video_sender_id": "" }],
   "tally": { "production_id": 0, "mappings": [{ "index": 0, "user": "cam1" }] }
 }
 ```
@@ -330,6 +339,7 @@ uid 1000 with all capabilities dropped. `deploy/monitoring/servicemonitor.yaml` 
 docker build --target build -f docker/Dockerfile -t ttb-build .   # compile + unit tests
 docker build -f docker/Dockerfile -t mxl-talktome-bridge:dev .     # runtime image
 tests/integration/lifecycle.sh mxl-talktome-bridge:dev             # §9 test 8
+tests/integration/nmos_state.py mxl-talktome-bridge:dev            # readiness, IS-04/IS-05 state, restart
 tests/integration/talktome.sh mxl-talktome-bridge:dev              # §9 tests 1–4, 6, 7 (5 with NETEM=1)
 TTM_PUBLIC_IP=ttb-it-talktome tests/integration/talktome.sh mxl-talktome-bridge:dev  # same, TalkToMe announces a DNS name
 ```

@@ -1,0 +1,258 @@
+# Media function contract: conformance
+
+`mxl-talktome-bridge` against the media function contract, version 1.0, requirement by requirement.
+
+**Status:** *met* = with the evidence named; *gap* = not met, only partly met, or not proven; *n/a* = cannot apply, with the
+reason. A SHOULD that is not followed is named in its row. The scripts are in `tests/integration/`, the unit tests in
+`tests/unit/`. The runs used the software encoder (OpenH264) and the test registry of this repository, not a GPU and not a
+full NMOS registry, unless a row says otherwise.
+
+Class: **gateway** (intercom to and from MXL), per production.
+
+## Open gaps in short
+
+| Id | Gap |
+| --- | --- |
+| MF-CFG-6, MF-MXL-9, MF-STA-1 | the names are `MXL_HISTORY_DURATION` (ms) and `CONFIG_DIR`, not `MXL_HISTORY_DURATION_NS` and `STATE_DIR` |
+| MF-NMOS-10 | two channels with the same label get the same labels and the same group hints |
+| MF-NMOS-22, MF-NMOS-26 | a return sender accepts `master_enable: false`, but its flow is still written |
+| MF-HLT-1 | `/livez` answers while the process runs; it does not look at the media thread |
+| MF-GPU-1, MF-GPU-3 | GPU memory is not measured; a lack of GPU memory or encoder sessions is not tested |
+| MF-REL-1 | the tags `X.Y` and `X` move with every release (`X.Y.Z` does not) |
+| MF-REL-4 | the release image runs the unit tests; the integration tests run in another workflow that does not block it |
+| MF-REL-8 | the release has the CHANGELOG section, digest and deploy file; MXL commit and "what was tested" are not a fixed part |
+
+## 1 About this document
+
+| Id | Status | Evidence |
+| --- | --- | --- |
+| MF-CON-1 | gap | see the list above |
+| MF-CON-2 | met | this table |
+| MF-CON-3 | met | the deviations are named in their row |
+| MF-CON-4 | met | this file, linked from the README |
+
+## 2 Configuration
+
+| Id | Status | Evidence |
+| --- | --- | --- |
+| MF-CFG-1 | met | `src/config/config.cpp`; labels, audio picks and tally mappings are operator state |
+| MF-CFG-2 | met | environment, then default; there is no configuration file for these settings |
+| MF-CFG-3 | met | only known names are read |
+| MF-CFG-4 | met | run with `WEB_PORT=abc`: exit 78, the message names the setting |
+| MF-CFG-5 | met | README, Settings (every one needs a restart) |
+| MF-CFG-6 | gap | see above; the other names of Annex A that apply are used |
+| MF-CFG-7 | met | the API key and the token are never returned or logged (README, Secrets); seen in the code, no test |
+| MF-CFG-8 | met | starts without network and without TalkToMe; `NO_PROXY` is honoured and documented |
+| MF-CFG-9 | met | identity, node label, addresses and ports are not in the state |
+
+## 3 MXL domains and flows
+
+| Id | Status | Evidence |
+| --- | --- | --- |
+| MF-MXL-1 | met | `findFlowDomain`; `reopen.sh`: domains that appear later, and two domains with one id |
+| MF-MXL-2 | met | `ensureDomain`; `lifecycle.sh` |
+| MF-MXL-3 | met | `mxl_domain_id_mismatch`, exit 78 (code) |
+| MF-MXL-4 | met | only the return flows are written, all into the own domain |
+| MF-MXL-5 | met | `domain_def.json` and `options.json` are written only when they are missing |
+| MF-MXL-6 | met | no hostIPC in the examples; the integration tests run without it |
+| MF-MXL-7 | met | `audio/float32` out; `audio/float32` and `video/v210` in |
+| MF-MXL-8 | met | a return flow is always stereo, 48 kHz |
+| MF-MXL-9 | gap | configurable, default 200 ms, but under an older name |
+| MF-MXL-10 | met | README, Resources |
+| MF-MXL-11 | met | 480 samples, the size of every commit (`src/mxl/domain.cpp`) |
+| MF-MXL-12 | met | `reopen.sh`, 19 cases: paused, killed, deleted, replaced (other channel count, raster, rate), other domain |
+| MF-MXL-13 | met | silence or slate; `feed_video_missed_grains_total`, `input_missing` per port |
+| MF-MXL-14 | met | audio: `TALK_READ_OFFSET_MS`. Deviation: the feed video reads a fixed 2 grains behind |
+| MF-MXL-15 | met | commit in `docker/Dockerfile` |
+| MF-MXL-16 | n/a | decided by the platform; the commit is in the image label |
+| MF-MXL-17 | met | no change of the MXL commit since 1.0.0 |
+| MF-MXL-18 | met | no garbage collection is called |
+
+## 4 Time
+
+| Id | Status | Evidence |
+| --- | --- | --- |
+| MF-TIM-1 | met | the 10 ms tick and all indices come from `CLOCK_TAI` |
+| MF-TIM-2 | met | no other media clock |
+| MF-TIM-3 | met | `timing_untrusted` in the log, `timing_trusted` in `/readyz` and as metric. The wrong case is not tested |
+| MF-TIM-4 | n/a | every output is one independent audio flow |
+| MF-TIM-5 | met | README, How it works (55–65 ms through TalkToMe). Deviation: no metric |
+
+## 5 NMOS
+
+| Id | Status | Evidence |
+| --- | --- | --- |
+| MF-NMOS-1 | met | IS-04 v1.3, IS-05 v1.2 |
+| MF-NMOS-2 | met | `urn:x-nmos:transport:mxl` |
+| MF-NMOS-3 | met | `src/nmos/ids.cpp`; same ids after a kill in `nmos_state.py`. A move to another host is not tested |
+| MF-NMOS-4 | met | the key is the fixed channel number, not the label |
+| MF-NMOS-5 | met | the seed is part of every id |
+| MF-NMOS-6 | met | `NMOS_LABEL` |
+| MF-NMOS-7 | met | `nmos_state.py`: tags on node and device |
+| MF-NMOS-8 | met | `<label>:Return`, `<label>:Talk`, `<label>:Feed video` |
+| MF-NMOS-9 | met | README, Resources (labels) |
+| MF-NMOS-10 | gap | see above; unique as long as the channel labels are |
+| MF-NMOS-11 | met | `nmos_state.py`: node and registry. Deviation: the web UI does not warn |
+| MF-NMOS-12 | met | the ports follow from `CHANNELS` |
+| MF-NMOS-13 | met | README, Settings |
+| MF-NMOS-14 | met | default `false`; `src/nmos/node.cpp` switches browsing and mDNS off |
+| MF-NMOS-15 | met | `nmos_state.py`: registry gone, back and empty: registered again without a restart |
+| MF-NMOS-16 | met | `NMOS_HOST_ADDRESS` takes only an IPv4 literal; `lifecycle.sh` checks the href |
+| MF-NMOS-17 | met | as MF-NMOS-16 |
+| MF-NMOS-18 | n/a | no public browser URL is announced |
+| MF-NMOS-19 | met | `nmos_state.py`, also after a PATCH with `auto`; the format never changes |
+| MF-NMOS-20 | met | `sr-ctrl/v1.2`; `nmos_state.py` with and without `sender_id` |
+| MF-NMOS-21 | met | `reopen.sh`: off and on again, also with unchanged parameters |
+| MF-NMOS-22 | gap | receivers agree, also after a restart (`nmos_state.py`); senders: see MF-NMOS-26 |
+| MF-NMOS-23 | met | accepted, the reader starts when the flow appears (`reopen.sh`) |
+| MF-NMOS-24 | met | `bridge.json`; `nmos_state.py` with SIGKILL |
+| MF-NMOS-25 | met | no client for other nodes |
+| MF-NMOS-26 | gap | see above |
+| MF-NMOS-27 | met | answers within 5 s in all tests. Deviation: it is not measured under full load |
+
+## 6 Network and ports
+
+| Id | Status | Evidence |
+| --- | --- | --- |
+| MF-NET-1 | met | README, Ports; the NMOS WebSocket is `NMOS_PORT + 1` |
+| MF-NET-2 | met | every port has a setting. Two instances in one network namespace are not tested |
+| MF-NET-3 | met | `src/main.cpp`, exit 75 (code) |
+| MF-NET-4 | met | the tests run on an isolated bridge network |
+| MF-NET-5 | met | TSL input is off by default |
+| MF-NET-6 | n/a | no listener is only for inside the container |
+| MF-NET-7 | met | same host, WebSocket on the page's origin. Deviation: absolute paths, so not under a sub-path. Not tested behind a proxy |
+| MF-NET-8 | n/a | no large uploads |
+
+## 7 Health and exit codes
+
+| Id | Status | Evidence |
+| --- | --- | --- |
+| MF-HLT-1 | gap | see above; it does not depend on anything external |
+| MF-HLT-2 | met | `nmos_state.py`: 503 with reason, 200 after the registration, 200 with the registry lost. After an unclean stop an old entry in the registry also counts as registered |
+| MF-HLT-3 | met | `nmos_state.py` runs without TalkToMe |
+| MF-HLT-4 | met | one thread per request, slow WebSocket clients are closed (`src/ops/httpserver.cpp`); not measured under full load |
+| MF-HLT-5 | n/a | the start takes about a second |
+| MF-HLT-6 | met | README, Exit codes; 78 and 143 seen in runs, 75 in the code |
+
+## 8 Shutdown
+
+| Id | Status | Evidence |
+| --- | --- | --- |
+| MF-SHD-1 | met | `lifecycle.sh`, also with a TalkToMe that does not answer |
+| MF-SHD-2 | met | `removeOwnDomain` checks the id |
+| MF-SHD-3 | met | no child processes; the TalkToMe calls end with the time limit |
+| MF-SHD-4 | met | the time limit ends the process. A registry that hangs is not tested |
+| MF-SHD-5 | met | `nmos_state.py`: SIGKILL and start |
+| MF-SHD-6 | met | the example uses the strategy Recreate |
+
+## 9 State, library and runtime data
+
+| Id | Status | Evidence |
+| --- | --- | --- |
+| MF-STA-1 | gap | one directory, but its name is `CONFIG_DIR` |
+| MF-STA-2 | n/a | there is only operator state |
+| MF-STA-3 | met | README: `bridge.json`; `bridge-token` and `talktome-api-key` are secrets |
+| MF-STA-4 | met | read once at the start |
+| MF-STA-5 | met | write, sync, rename (`src/config/store.cpp`) |
+| MF-STA-6 | met | `bridge.json` holds ids, labels and picks only |
+| MF-STA-7 | met | missing keys get defaults, unknown keys are ignored; a file that cannot be read or parsed ends the start with 78 and is not changed |
+| MF-STA-8 | n/a | no library |
+| MF-STA-9 | n/a | no library |
+| MF-STA-10 | n/a | no uploads |
+| MF-STA-11 | met | unit test "a failed save keeps the good file"; run with a full `/config` |
+| MF-STA-12 | met | a port talks after a restart only when its TalkToMe trigger or a feed says so; that is configured in TalkToMe |
+| MF-STA-13 | met | separate files, mode 0600 |
+
+## 10 Configuration export and import
+
+| Id | Status | Evidence |
+| --- | --- | --- |
+| MF-EXP-1 | met | the whole `bridge.json` |
+| MF-EXP-2 | met | settings; the IS-05 connections and the bridge id in the document are not taken over (README, API) |
+| MF-EXP-3 | met | README, API: keys left out stay, not refused while on air |
+| MF-EXP-4 | met | `secrets_included: false`, no option to include them |
+| MF-EXP-5 | n/a | no media files |
+
+## 11 API and user interface
+
+| Id | Status | Evidence |
+| --- | --- | --- |
+| MF-API-1 | met | README, API. Deviation: no OpenAPI document |
+| MF-API-2 | met | `/api/v1/events`; a slow client is closed |
+| MF-API-3 | met | the page shows only the state of the server |
+| MF-API-4 | n/a | no API token is supported |
+| MF-API-5 | met | `/api/v1/info`, `build_info` |
+
+## 12 Observability
+
+| Id | Status | Evidence |
+| --- | --- | --- |
+| MF-OBS-1 | met | `/metrics` on `WEB_PORT` |
+| MF-OBS-2 | met | `mxl_talktome_bridge_`, checked on a running instance |
+| MF-OBS-3 | met | only additions since 1.0.0 |
+| MF-OBS-4 | met | labels are port ids, channels and versions |
+| MF-OBS-5 | met | `build_info` |
+| MF-OBS-6 | met | `timing_trusted` |
+| MF-OBS-7 | n/a | no real-time scheduling |
+| MF-OBS-8 | met | late ticks, missing input, lost and concealed RTP, missed grains |
+| MF-OBS-9 | met | counters only; no media work is done for it |
+| MF-OBS-10 | met | JSON lines with a level; repeats are limited by the retry pause (1–30 s) |
+| MF-OBS-11 | met | every metric of an instance without ports was checked |
+
+## 13 Previews, 14 Widgets
+
+| Id | Status | Evidence |
+| --- | --- | --- |
+| MF-PRV-1 to MF-PRV-8 | n/a | the UI shows no video and plays no audio |
+| MF-WID-1 to MF-WID-12 | n/a | no widgets are offered |
+
+## 15 Tally
+
+| Id | Status | Evidence |
+| --- | --- | --- |
+| MF-TAL-1 | met | TSL 5.0 over UDP, and TCP with DLE/STX |
+| MF-TAL-2 to MF-TAL-5 | n/a | not a vision mixer |
+| MF-TAL-6 | met | `TSL_UDP_PORT`, `TSL_TCP_PORT`; README, `bridge.json` (mappings) |
+| MF-TAL-7 | n/a | no signal is passed through from a receiver to a sender |
+
+## 16 Resources, real time and security
+
+| Id | Status | Evidence |
+| --- | --- | --- |
+| MF-SEC-1 | met | uid 1000; also run with uid 4321 |
+| MF-SEC-2 | met | run with all capabilities dropped and `no-new-privileges` |
+| MF-SEC-3 | met | run with a read-only root and no temporary directory |
+| MF-SEC-4 | n/a | the bridge writes flows |
+| MF-SEC-5 | met | no files are uploaded; a request body has a limit of 1 MiB |
+| MF-RES-1 | met | README, Resources |
+| MF-RES-2 | met | no CPU numbers are used |
+| MF-RES-3 | n/a | no memory checks |
+| MF-RES-4 | met | built without CPU-specific options; OpenH264 and FFmpeg detect the CPU themselves |
+| MF-RES-5 | met | nothing speaks against exclusive CPUs; not tested |
+| MF-RES-6 | met | README, Resources |
+| MF-RT-1 to MF-RT-5 | n/a | no real-time scheduling |
+| MF-GPU-1 | gap | optional (README, `VIDEO_ENCODER`); the GPU memory is not measured |
+| MF-GPU-2 | met | `auto` falls back to OpenH264, `/api/v1/status` shows the encoder |
+| MF-GPU-3 | gap | not tested |
+| MF-CLS-1 | met | needs no host network, device or capability |
+| MF-CLS-2 | met | same ids after a restart |
+| MF-CLS-3 | n/a | no external NMOS side |
+| MF-CLS-4 | met | the channel number is the key; labels are operator state |
+| MF-CLS-5 | met | the jitter buffer and the 10 ms TAI tick (`src/bridge/media.cpp`) |
+| MF-CLS-6 | n/a | not a replication agent |
+
+## 17 Image, repository and release
+
+| Id | Status | Evidence |
+| --- | --- | --- |
+| MF-REL-1 | gap | see above; the workflow refuses to move `X.Y.Z` |
+| MF-REL-2 | met | CHANGELOG |
+| MF-REL-3 | met | `docker/Dockerfile`; `.version` comes from the release workflow |
+| MF-REL-4 | gap | see above |
+| MF-REL-5 | met | `lifecycle.sh`, `nmos_state.py` |
+| MF-REL-6 | met | README, CHANGELOG, LICENSE, THIRD_PARTY_NOTICES.md, `deploy/` |
+| MF-REL-7 | met | searched by hand |
+| MF-REL-8 | gap | see above |
+| MF-REL-9 | met | changes for the platform are marked in the CHANGELOG |
+
+Section 18 (MF-PLT-1 to MF-PLT-11) is about the platform and does not apply to a function.

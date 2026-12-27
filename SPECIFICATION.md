@@ -148,10 +148,10 @@ follows the platform's conventions for media functions:
 - NMOS: seeded ids (`NMOS_SEED`), NMOS tags from env, a static registry with
   DNS-SD fully off, the Query API address from env, IP addresses (never names)
   in every href;
-- `/livez`, `/readyz` (ready when announced, registered and every assigned
-  port has a session) and Prometheus `/metrics`;
-- clean shutdown within the grace period: stop media, disconnect from
-  TalkToMe, NMOS DELETE, remove the own domain;
+- `/livez`, `/readyz` (ready when the return flows exist and the node was
+  registered; the state of TalkToMe is only shown) and Prometheus `/metrics`;
+- clean shutdown within the grace period: stop media, NMOS DELETE, remove the
+  own domain, and disconnect from TalkToMe at the same time;
 - IS-05 per BCP-007-03 (MXL transport);
 - configuration export and import over the API, secrets left out;
 - secrets (the companion API key, the per-bridge token) only from env, a
@@ -277,11 +277,13 @@ written elsewhere except the own MXL domain.
 - Exit codes: 0; 75 (a TCP or UDP port cannot be bound); 78 (invalid
   configuration, with a clear message); 143 (after SIGTERM).
 - SIGTERM, within `SHUTDOWN_TIMEOUT_S`, in this order: stop media and release
-  the MXL readers and writers; disconnect from TalkToMe; NMOS DELETE; remove
-  only the own output domain (with `MXL_CLEANUP_ON_EXIT`); exit 143.
-- `/livez`: the process is alive. `/readyz`: 200 only when announced to
-  TalkToMe, the node is registered (checked through the Query API) and every
-  assigned port has a session.
+  the MXL readers and writers; NMOS DELETE; remove only the own output domain
+  (with `MXL_CLEANUP_ON_EXIT`); exit 143. The disconnect from TalkToMe runs in
+  parallel: a TalkToMe that does not answer must not stop the other steps.
+- `/livez`: the process is alive. `/readyz`: 200 when the return flows
+  exist and the node was registered once since the start (checked through the
+  Query API); 503 with a reason before that. The state of TalkToMe, the ports
+  and a registry lost later are in the body and in `/metrics` only.
 - Runtime image as uid 1000, no root, unprivileged ports; NVENC through the
   NVIDIA runtime.
 - OCI labels `org.opencontainers.image.source`, `.revision`, `.licenses` and

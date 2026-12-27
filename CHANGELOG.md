@@ -35,6 +35,40 @@ All notable changes to this project are documented here. The format follows
 - Compose demo: the bridge's `/config` is a tmpfs; the root helper container that set its owner is
   gone.
 
+## [Unreleased]
+
+### Changed
+
+- `/readyz` is 200 as soon as the MXL return flows exist and the node was registered once since the
+  start (with a registry); before that 503 with `reason`. It no longer waits for TalkToMe, and a
+  registry lost later keeps the 200: both are in the body (`announced`, `talktome_reachable`,
+  `ports_ready`, `nmos_registered`) and in the metrics. **For a platform:** probes can use
+  `/readyz` now; whoever used it to see the state of TalkToMe has to read the body or the metrics.
+- The label of the own MXL domain is `mxl-talktome-bridge` (it was `mxl-srt-gateway` by mistake). An
+  existing `domain_def.json` is not rewritten.
+- The MXL writer option `maxCommitBatchSizeHint` is 480, the real commit size (was 2000).
+
+### Fixed
+
+- Shutdown with a TalkToMe that does not answer: the bridge waited for it until the time limit, and
+  the node stayed in the registry and the own MXL domain on the disk. Now both are removed first.
+- IS-04 and IS-05 agree: the return sender is active in both, a PATCH with `auto` on a sender keeps
+  its flow id, and after a restart the receivers have their IS-04 subscription, sender id and staged
+  parameters again (new keys `audio_sender_id`, `video_sender_id` in `bridge.json`; an older version
+  ignores them).
+- A new channel label reaches the NMOS node and the registry at once, not only after a restart.
+- `bridge.json`: a failed sync (full volume) keeps the old file, a start with an existing file does
+  not write, and a file that cannot be read is an error instead of a new bridge id.
+- `process_cpu_seconds_total` is no longer rounded to six digits.
+
+### Added
+
+- Metrics `nmos_registered`, `talktome_reachable` and `timing_trusted` (the host's TAI offset is
+  37 s; a wrong one is also logged at the start).
+- `docs/contract-conformance.md`: the bridge against the media function contract.
+- CI: integration test `nmos_state.py`, and a shutdown with a silent TalkToMe in `lifecycle.sh`. The
+  release checks that the attached deploy file names the version of the tag.
+
 ## [1.0.0] - 2026-12-05
 
 First release (SPECIFICATION.md 1.0 with the repo additions).
