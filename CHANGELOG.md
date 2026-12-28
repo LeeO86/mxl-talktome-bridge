@@ -23,6 +23,11 @@ All notable changes to this project are documented here. The format follows
 - One wrong HTTP request ended the whole bridge (exit 139): a `Content-Length` that is not a number,
   or a very long port number in `POST /api/v1/ports/{n}/talk`. Now they get 400 and 404. Request
   bodies above 1 MiB are refused with 400.
+- Deeply nested JSON (100 kB of `[`) ended the bridge too. More than 64 levels are refused now, in
+  requests and in everything else the bridge reads as JSON.
+- About 1000 idle connections took `/livez` and `/readyz` away, or ended the bridge when the container
+  had a process limit. Now at most 64 requests are open: a new one closes the oldest, and a client
+  that sends nothing for 5 s is closed. At most 64 web UI pages can be open at the same time.
 
 ## [1.0.1] - 2026-12-05
 

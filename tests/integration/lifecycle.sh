@@ -53,6 +53,7 @@ STATUS=$($CURL -s -m 3 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: 
   "http://127.0.0.1:$WEB_HOST/api/v1/ports/99999999999999999999/talk" || true)
 [ "$STATUS" = 404 ] || fail "talk on an unknown port number: $STATUS, expected 404"
 [ "$($CURL -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$WEB_HOST/livez")" = 200 ] || fail "the bridge died of a bad request"
+python3 -I http_flood.py "$BRIDGE_IP" 8210 || fail "bad or idle HTTP clients"
 
 log "SIGTERM"
 docker stop -t 20 "$BRIDGE" >/dev/null
