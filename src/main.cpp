@@ -8,6 +8,7 @@
 #include "ops/httpserver.hpp"
 #include "tally/tsl.hpp"
 #include "ttm/http.hpp"
+#include "util/heartbeat.hpp"
 #include "util/logging.hpp"
 #include "util/net.hpp"
 #include "version.hpp"
@@ -231,8 +232,21 @@ int main()
             std::this_thread::sleep_for(std::chrono::milliseconds(250));
         }
     });
+    std::string stalled;
     while (gSignal.load() == 0)
     {
+        if (auto const now = Heartbeat::stalled(); now != stalled)
+        {
+            stalled = now;
+            if (stalled.empty())
+            {
+                log::info("media_thread_moves_again");
+            }
+            else
+            {
+                log::error("media_thread_stalled", {{"thread", stalled}});
+            }
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     pushing.store(false);

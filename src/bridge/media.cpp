@@ -110,6 +110,7 @@ void MediaEngine::start()
 void MediaEngine::stop()
 {
     running_.store(false);
+    beat_.end();
     if (thread_.joinable())
     {
         thread_.join();
@@ -122,6 +123,7 @@ void MediaEngine::stop()
         helperCv_.notify_all();
         helperThread_.join();
     }
+    beat_.end();
     // Release the readers and writers (SPECIFICATION.md §11.4, first shutdown step).
     // The channels themselves stay: the API may still read their counters.
     writerJobs_.clear();
@@ -382,6 +384,7 @@ void MediaEngine::run()
     std::uint64_t next = (taiNowNs() / blockNs + 1) * blockNs;
     while (running_.load())
     {
+        beat_.beat();
         auto const now = taiNowNs();
         if (now < next)
         {
@@ -398,6 +401,7 @@ void MediaEngine::run()
         ticks_.fetch_add(1);
         next += blockNs;
     }
+    beat_.end();
 }
 
 void MediaEngine::tick(std::uint64_t endIndex)

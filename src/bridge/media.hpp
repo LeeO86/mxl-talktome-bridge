@@ -6,6 +6,7 @@
 #include "config/config.hpp"
 #include "rtp/rtp.hpp"
 #include "ttm/api.hpp"
+#include "util/heartbeat.hpp"
 
 #include <atomic>
 #include <condition_variable>
@@ -226,6 +227,7 @@ private:
     std::atomic<std::uint64_t> ticks_{0};
     std::atomic<std::uint64_t> lateTicks_{0};
     std::int64_t lastOpenMs_ = 0;
+    Heartbeat beat_{"audio"};
     std::thread helperThread_;
     std::mutex helperMu_;
     std::condition_variable helperCv_;

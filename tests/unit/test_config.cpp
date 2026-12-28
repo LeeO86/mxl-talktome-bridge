@@ -1,10 +1,13 @@
 #include "config/config.hpp"
 #include "config/store.hpp"
+#include "util/heartbeat.hpp"
 
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <fstream>
 #include <iterator>
+#include <thread>
 
 #include <sys/stat.h>
 #include <unistd.h>
@@ -190,4 +193,22 @@ TEST_CASE("a return sender that is off stays off in bridge.json")
     CHECK(s.channels[0].returnEnabled);
     CHECK_FALSE(s.channels[1].returnEnabled);
     CHECK(err.empty());
+}
+
+TEST_CASE("a media thread that does not move is named")
+{
+    auto const wait = [] { std::this_thread::sleep_for(std::chrono::milliseconds(30)); };
+    Heartbeat audio("audio");
+    Heartbeat video("video");
+    wait();
+    CHECK(Heartbeat::stalled(10).empty()); // not started
+    audio.beat();
+    video.beat();
+    CHECK(Heartbeat::stalled(10).empty());
+    wait();
+    CHECK(Heartbeat::stalled(10) == "audio, video");
+    video.end();
+    CHECK(Heartbeat::stalled(10) == "audio");
+    audio.beat();
+    CHECK(Heartbeat::stalled(10).empty());
 }

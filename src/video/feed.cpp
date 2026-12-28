@@ -3,6 +3,7 @@
 #include "mxl/domain.hpp"
 #include "rtp/h264.hpp"
 #include "rtp/rtp.hpp"
+#include "util/heartbeat.hpp"
 #include "util/logging.hpp"
 #include "util/net.hpp"
 
@@ -45,10 +46,12 @@ struct FeedVideo::Impl
     std::thread thread;
     mutable std::mutex mu;
     FeedVideoStats stats;
+    Heartbeat beat;
+    explicit Impl(std::string const& port) : beat("feed video of " + port) {}
     void run();
 };
 
-FeedVideo::FeedVideo(EnvConfig const& env, SourceFn source) : impl_(std::make_unique<Impl>())
+FeedVideo::FeedVideo(EnvConfig const& env, std::string const& port, SourceFn source) : impl_(std::make_unique<Impl>(port))
 {
     impl_->env = env;
     impl_->source = std::move(source);
@@ -76,6 +79,7 @@ void FeedVideo::start(Target const& target)
 void FeedVideo::stop()
 {
     impl_->running.store(false);
+    impl_->beat.end();
     if (impl_->thread.joinable())
     {
         impl_->thread.join();
@@ -358,6 +362,7 @@ void FeedVideo::Impl::run()
 
     while (running.load())
     {
+        beat.beat();
         pollRtcp();
         auto const [domainId, flowId] = source();
         auto const now = monoNowMs();
@@ -520,6 +525,7 @@ void FeedVideo::Impl::run()
             fpsWindowMs = now;
         }
     }
+    beat.end();
     sws_freeContext(sws);
 }
 #endif
