@@ -191,6 +191,8 @@ std::uint64_t grainTimeNs(Rate const& rate, std::uint64_t index)
 MxlDomain::MxlDomain(std::string path, std::string id, std::int64_t historyNs, bool create)
     : path_(std::move(path))
     , id_(std::move(id))
+    , historyNs_(historyNs)
+    , create_(create)
 {
     if (create)
     {
@@ -211,8 +213,6 @@ MxlDomain::MxlDomain(std::string path, std::string id, std::int64_t historyNs, b
     {
         throw std::runtime_error("mxlCreateInstance failed for " + path_);
     }
-#else
-    (void)historyNs;
 #endif
     log::info("mxl_domain_open", {{"path", path_}, {"id", id_}});
 }
@@ -253,6 +253,11 @@ mxlStatus MxlDomain::createFlowWriter(std::string const& flowId, std::string con
     bool* created)
 {
     std::lock_guard const lock{flowsMu_};
+    // Another instance with the same settings may have removed the domain when it stopped.
+    if (create_ && !ensureOutputDomain(path_, id_, historyNs_, nullptr))
+    {
+        return MXL_ERR_UNKNOWN;
+    }
     auto status = mxlCreateFlowWriter(instance_, def.c_str(), options, writer, info, created);
     if (status != MXL_STATUS_OK)
     {

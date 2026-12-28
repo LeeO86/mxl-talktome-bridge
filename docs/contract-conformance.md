@@ -141,7 +141,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 | Id | Status | Evidence |
 | --- | --- | --- |
 | MF-SHD-1 | gap | `lifecycle.sh`: exit 143, node and domain gone in time, also with a TalkToMe that does not answer. The order is not kept for the feed video: see above |
-| MF-SHD-2 | met | `removeOwnDomain` reads the id again and refuses when another domain is inside; unit test |
+| MF-SHD-2 | met | `removeOwnDomain` reads the id again and refuses when another domain is inside or another process writes a flow; unit test, `own_domain_overlap.sh` |
 | MF-SHD-3 | met | no child processes; the TalkToMe calls end with the time limit |
 | MF-SHD-4 | met | the time limit ends the process. A registry that hangs is not tested |
 | MF-SHD-5 | met | `nmos_state.py`: SIGKILL and start |

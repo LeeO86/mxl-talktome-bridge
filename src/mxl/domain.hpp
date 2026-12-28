@@ -39,7 +39,7 @@ std::string domainsJson(std::vector<DomainRecord> const& domains, std::string co
 // An existing domain_def.json with a different id is left untouched and reported in error.
 bool ensureOutputDomain(std::string const& path, std::string const& id, std::int64_t historyNs, std::string* error);
 // Deletes path when its domain_def.json id matches. Refuses an empty path, "/", another or no id, and
-// a path that contains another domain.
+// a path that contains another domain or a flow that another process writes. Release the own writers first.
 bool removeOwnDomain(std::string const& path, std::string const& id);
 
 // One part of an MXL audio slice: channel c's samples start at data + c * stride.
@@ -76,6 +76,8 @@ public:
 private:
     std::string path_;
     std::string id_;
+    std::int64_t historyNs_;
+    bool create_;
     // Held while a flow writer is created and while flows are garbage collected.
     std::mutex flowsMu_;
 #if TTB_WITH_MXL

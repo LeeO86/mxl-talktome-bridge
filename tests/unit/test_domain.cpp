@@ -5,7 +5,10 @@
 #include <filesystem>
 #include <fstream>
 
+#include <fcntl.h>
 #include <stdlib.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 using namespace ttb;
 
@@ -26,6 +29,16 @@ TEST_CASE("clean-up removes only the own domain")
     CHECK_FALSE(removeOwnDomain(own.string(), "id-1"));
     CHECK(std::filesystem::exists(own / "other" / "domain_def.json"));
     CHECK(removeOwnDomain((own / "other").string(), "id-3"));
+
+    // Another instance writes a flow: MXL writers hold a shared lock on its data file.
+    auto const flow = own / "f.mxl-flow";
+    std::filesystem::create_directory(flow);
+    std::ofstream(flow / "data") << "x";
+    int const writer = ::open((flow / "data").c_str(), O_RDONLY);
+    REQUIRE(::flock(writer, LOCK_SH) == 0);
+    CHECK_FALSE(removeOwnDomain(own.string(), "id-1"));
+    CHECK(std::filesystem::exists(flow / "data"));
+    ::close(writer);
 
     CHECK(removeOwnDomain(own.string(), "id-1"));
     CHECK_FALSE(std::filesystem::exists(own));

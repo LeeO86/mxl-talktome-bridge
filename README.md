@@ -76,7 +76,7 @@ the mix-minus option and the tally mapping can also be changed in the web UI or 
 | `MXL_OUTPUT_DOMAIN_ID` | from `NMOS_SEED` | Own output domain id |
 | `MXL_OUTPUT_DOMAIN_DIR` | `<scan path>/<domain id>` | Own output domain; created if missing, never overwritten when it belongs to another id |
 | `MXL_HISTORY_DURATION` | `200` (ms) | History of the own flows (ms, or with an `s` suffix) |
-| `MXL_CLEANUP_ON_EXIT` | `false` | Remove the own output domain on exit |
+| `MXL_CLEANUP_ON_EXIT` | `false` | Remove the own output domain on exit; it stays when another instance still writes in it |
 | `SHUTDOWN_TIMEOUT_S` | `10` | Time limit for the shutdown |
 | `TSL_ENABLE` | `false` | Tally consumer on |
 | `TSL_UDP_PORT`, `TSL_TCP_PORT` | `8930`, `8931` | TSL 5.0 ports (TCP with DLE/STX framing) |
@@ -346,6 +346,7 @@ docker build -f docker/Dockerfile -t mxl-talktome-bridge:dev .     # runtime ima
 tests/integration/lifecycle.sh mxl-talktome-bridge:dev             # §9 test 8
 tests/integration/nmos_state.py mxl-talktome-bridge:dev            # readiness, IS-04/IS-05 state, restart
 tests/integration/talktome.sh mxl-talktome-bridge:dev              # §9 tests 1–4, 6, 7 (5 with NETEM=1)
+tests/integration/own_domain_overlap.sh mxl-talktome-bridge:dev    # two instances with the same settings
 tests/integration/reopen.sh mxl-talktome-bridge:dev                # source flows paused, deleted, replaced
 tests/integration/tick.sh mxl-talktome-bridge:dev 16               # the 10 ms audio tick while flows are looked up
 TTM_PUBLIC_IP=ttb-it-talktome tests/integration/talktome.sh mxl-talktome-bridge:dev  # same, TalkToMe announces a DNS name

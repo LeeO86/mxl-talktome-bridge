@@ -52,6 +52,10 @@ All notable changes to this project are documented here. The format follows
   not write, and a file that cannot be read is an error instead of a new bridge id.
 - `MXL_CLEANUP_ON_EXIT` does not remove a directory that has no `domain_def.json` with the own id, or
   that contains another MXL domain (for example an output domain set to the MXL root by mistake).
+- Two instances with the same settings that overlap for a moment (old and new pod): with
+  `MXL_CLEANUP_ON_EXIT` the one that stopped removed the MXL domain of the running one. Now the
+  domain stays while another process writes a flow in it (log `domain_cleanup_skipped`), and a
+  missing domain is made again before a flow is made.
 - `process_cpu_seconds_total` is no longer rounded to six digits.
 
 ### Added
