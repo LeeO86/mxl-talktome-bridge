@@ -155,6 +155,9 @@ TEST_CASE("channel names: a new duplicate is refused, one that is there stays")
     CHECK(labelError(named({"A", "B", ""}), named({"B", "A", ""})).empty());
     CHECK(labelError(named({"A", "B"}), named({"A", "A"})) == "channel 2: channel 1 already has the name \"A\"");
     CHECK_FALSE(labelError(named({"A", "B"}), named({"A", " A "})).empty());
+    // An import may bring them.
+    CHECK(labelError(named({"A", "B"}), named({"A", "A"}), true).empty());
+    CHECK_FALSE(labelError(named({"A", "B"}), named({"A", std::string(257, 'x')}), true).empty());
     // An empty label is "Channel N".
     CHECK_FALSE(labelError(named({"A", ""}), named({"Channel 2", ""})).empty());
     // Two channels have the same name from before: everything else can be changed.

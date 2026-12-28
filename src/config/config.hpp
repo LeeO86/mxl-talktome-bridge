@@ -142,7 +142,10 @@ void normalizeChannels(BridgeSettings& settings, int channels);
 std::string channelName(ChannelSettings const& channel);
 // Groups of channels with the same name: "1, 3: Commentary". Empty when all names are different.
 std::vector<std::string> duplicateNames(BridgeSettings const& settings);
+// Logs them.
+void warnDuplicateNames(BridgeSettings const& settings);
 // Why the labels in `after` cannot be taken over from the API, empty when they can: a new label is too
-// long or is the name of another channel. Labels that stay as they were in `before` are never refused.
-std::string labelError(BridgeSettings const& before, BridgeSettings const& after);
+// long or, unless `duplicates` are allowed, is the name of another channel. Labels that stay as they
+// were in `before` are never refused.
+std::string labelError(BridgeSettings const& before, BridgeSettings const& after, bool duplicates = false);
 } // namespace ttb

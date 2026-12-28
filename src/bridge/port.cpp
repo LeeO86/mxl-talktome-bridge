@@ -67,15 +67,10 @@ void Port::stop(bool closeSession)
     teardown(closeSession, "bridge-stop");
 }
 
-void Port::stopVideo()
+std::shared_ptr<FeedVideo> Port::video() const
 {
-    // Joined under the lock, so the reader is closed when this returns, whoever stops the video.
     std::lock_guard const lock(mu_);
-    if (video_)
-    {
-        video_->stop();
-        log::info("feed_video_released", {{"port", config_.id}});
-    }
+    return video_;
 }
 
 void Port::update(TtmPort const& config)
@@ -442,7 +437,8 @@ void Port::startVideo(std::string const& session, TtmPort const& config)
         ctx_.api->deleteVideo(session);
         return;
     }
-    auto video = std::make_unique<FeedVideo>(ctx_.env, config.id, [this, channel] { return ctx_.videoFlow(channel); });
+    // The context, not the port: a thread that hangs can outlive the port.
+    auto video = std::make_shared<FeedVideo>(ctx_.env, config.id, [&context = ctx_, channel] { return context.videoFlow(channel); });
     {
         std::lock_guard const lock(mu_);
         if (ctx_.stopping.load())
@@ -470,15 +466,15 @@ void Port::startVideo(std::string const& session, TtmPort const& config)
 // start again with the new settings (startVideo does nothing when video is now off).
 void Port::restartVideo(std::string const& session)
 {
-    std::unique_ptr<FeedVideo> video;
+    auto const video = this->video();
+    if (video)
+    {
+        video->stop(); // not under the lock: it can take its time limit
+    }
     TtmPort config;
     {
         std::lock_guard const lock(mu_);
-        if (video_)
-        {
-            video_->stop();
-        }
-        video = std::move(video_);
+        video_.reset();
         videoActive_ = false;
         videoChannel_ = 0;
         config = config_;
@@ -493,14 +489,14 @@ void Port::restartVideo(std::string const& session)
 
 void Port::teardown(bool deleteSession, std::string const& reason)
 {
-    std::unique_ptr<FeedVideo> video;
+    auto const video = this->video();
+    if (video)
+    {
+        video->stop();
+    }
     {
         std::lock_guard const lock(mu_);
-        if (video_)
-        {
-            video_->stop();
-        }
-        video = std::move(video_);
+        video_.reset();
         videoActive_ = false;
     }
     std::string session;

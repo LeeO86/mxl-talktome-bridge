@@ -225,13 +225,25 @@ def main():
         return [c["label"] for c in http(WEB + "/api/v1/settings")[1]["channels"]]
 
     check(rename("IFB 1", "IFB 2")[0] == 200, "two names")
-    for code, body in (rename("IFB 1", "IFB 1"), rename("Channel 2", ""), rename("IFB 2", "IFB 2", "/api/v1/config/import", "POST", lambda s: {"settings": s})):
+    for code, body in (rename("IFB 1", "IFB 1"), rename("Channel 2", "")):
         check(code == 400 and "already has the name" in str(body), "a name that another channel has is refused", (code, body))
     check(names() == ["IFB 1", "IFB 2"], "and nothing changed", names())
     check(rename("IFB 2", "IFB 1")[0] == 200 and rename("IFB 1", "IFB 2")[0] == 200, "two names can be swapped")
+    http(WEB + "/api/v1/settings", "PUT", {"channels": [{"number": 1, "label": "IFB 1b"}]})
+    check(names() == ["IFB 1b", "IFB 2"], "a channel that is not in the request stays as it is", names())
+    docker("exec", BRIDGE, "mkdir", "/config/bridge.json.tmp")
+    code, body = rename("IFB 1", "IFB 2")
+    check(code == 500 and names() == ["IFB 1b", "IFB 2"], "500 and no change when it cannot be saved", (code, body, names()))
+    docker("exec", BRIDGE, "rmdir", "/config/bridge.json.tmp")
 
-    print("- killed and started again, with a file that has the same name twice")
-    docker("exec", BRIDGE, "sed", "-i", "s/IFB 1/IFB 2/", "/config/bridge.json")
+    def warned():
+        log = subprocess.run(["docker", "logs", BRIDGE], capture_output=True, text=True).stderr
+        return log.count('"channel_name_duplicate","channels":"1, 2: IFB 2"')
+
+    code, body = rename("IFB 2", "IFB 2", "/api/v1/config/import", "POST", lambda s: {"settings": s})
+    check(code == 200 and names() == ["IFB 2", "IFB 2"] and warned() == 1, "an import with a name twice is taken over with a warning", (code, body, warned()))
+
+    print("- killed and started again, with the same name twice")
     # As if it was killed after 1 went off in the file and before the flow was removed.
     docker("exec", BRIDGE, "sed", "-i", '0,/"return_enabled": true/s//"return_enabled": false/', "/config/bridge.json")
     docker("kill", "-s", "KILL", BRIDGE)
@@ -242,8 +254,7 @@ def main():
     again = {(r["what"], r["channel"]): r["id"] for r in http(WEB + "/api/v1/nmos")[1]["resources"]}
     check(again == ids, "all ids are the same")
     check(names() == ["IFB 2", "IFB 2"], "the same names twice still start", names())
-    log = subprocess.run(["docker", "logs", BRIDGE], capture_output=True, text=True).stderr
-    check('"channel_name_duplicate","channels":"1, 2: IFB 2"' in log, "with a warning")
+    check(warned() == 2, "with a warning", warned())
     check(rename("IFB 2", "IFB 2")[0] == 200, "other settings can be changed")
     check(rename("IFB 1", "IFB 2")[0] == 200, "and one of the names")
     receivers("after a kill")

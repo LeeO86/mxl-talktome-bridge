@@ -184,10 +184,31 @@ void Bridge::stopMedia()
     {
         return;
     }
-    std::lock_guard const lock(mu_);
-    for (auto const& [id, port] : ports_)
+    std::vector<std::shared_ptr<FeedVideo>> videos;
     {
-        port->stopVideo();
+        std::lock_guard const lock(mu_);
+        for (auto const& [id, port] : ports_)
+        {
+            if (auto video = port->video())
+            {
+                videos.push_back(std::move(video));
+            }
+        }
+    }
+    for (auto const& video : videos)
+    {
+        video->requestStop();
+    }
+    // One time limit for all of them: the NMOS DELETE waits for this.
+    auto const end = monoNowMs() + 1000;
+    bool released = !videos.empty();
+    for (auto const& video : videos)
+    {
+        released = video->stop(static_cast<int>(std::max<std::int64_t>(end - monoNowMs(), 0))) && released;
+    }
+    if (released)
+    {
+        log::info("feed_video_released");
     }
 }
 

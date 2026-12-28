@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <set>
 
 namespace ttb
 {
@@ -49,14 +50,14 @@ picojson::value settingsValue(BridgeSettings const& s)
 }
 } // namespace
 
-bool applySettingsDocument(SettingsStore& store, std::string const& body, int channels, std::string* error)
+int applySettingsDocument(SettingsStore& store, std::string const& body, int channels, bool import, std::string* error)
 {
     std::string err;
     auto const root = json::parse(body, &err);
     if (!err.empty() || !json::isObject(root))
     {
         *error = "body is not a JSON object";
-        return false;
+        return 400;
     }
     // Validate by parsing into a fresh settings object (same rules as bridge.json).
     ConfigError cerr;
@@ -64,31 +65,37 @@ bool applySettingsDocument(SettingsStore& store, std::string const& body, int ch
     if (!cerr.empty())
     {
         *error = cerr.text();
-        return false;
+        return 400;
     }
-    bool const hasChannels = json::has(root, "channels");
+    // parseSettings fills up the channels that are not in the body: those stay as they are.
+    std::set<int> given;
+    if (auto const list = json::field(root, "channels"); list && list->is<picojson::array>())
+    {
+        for (auto const& item : list->get<picojson::array>())
+        {
+            given.insert(json::fieldInt(item, "number", 0));
+        }
+    }
     bool const hasTally = json::has(root, "tally");
     bool const hasExclude = json::has(root, "exclude_own_ports");
-    return store.tryUpdate(
+    bool refused = false;
+    bool const saved = store.tryUpdate(
         [&](BridgeSettings& s) {
             auto const before = s;
             if (hasExclude)
             {
                 s.excludeOwnPorts = parsed.excludeOwnPorts;
             }
-            if (hasChannels)
+            for (auto const& in : parsed.channels)
             {
-                for (auto const& in : parsed.channels)
+                for (auto& c : s.channels)
                 {
-                    for (auto& c : s.channels)
+                    if (c.number == in.number && given.count(c.number) != 0)
                     {
-                        if (c.number == in.number)
-                        {
-                            // Labels and audio options; the IS-05 state comes from NMOS, not from here.
-                            c.label = in.label;
-                            c.audioChannels = in.audioChannels;
-                            c.noInput = in.noInput;
-                        }
+                        // Labels and audio options; the IS-05 state comes from NMOS, not from here.
+                        c.label = in.label;
+                        c.audioChannels = in.audioChannels;
+                        c.noInput = in.noInput;
                     }
                 }
             }
@@ -97,9 +104,12 @@ bool applySettingsDocument(SettingsStore& store, std::string const& body, int ch
                 s.tallyProductionId = parsed.tallyProductionId;
                 s.tally = parsed.tally;
             }
-            return labelError(before, s);
+            auto why = labelError(before, s, import);
+            refused = !why.empty();
+            return why;
         },
         error);
+    return saved ? 200 : (refused ? 400 : 500);
 }
 
 Api::Api(EnvConfig const& env, std::string environmentJson, Bridge& bridge, NmosNode& nmos, SettingsStore& store)
@@ -272,9 +282,9 @@ HttpResponse Api::settings(HttpRequest const& r)
         return error(405, "use GET or PUT");
     }
     std::string err;
-    if (!applySettingsDocument(store_, r.body, env_.channels, &err))
+    if (int const status = applySettingsDocument(store_, r.body, env_.channels, false, &err); status != 200)
     {
-        return error(400, err);
+        return error(status, err);
     }
     bridge_.settingsChanged();
     return jsonResponse(200, settingsValue(store_.get()).serialize());
@@ -289,10 +299,12 @@ HttpResponse Api::importConfig(HttpRequest const& r)
     {
         return error(400, "expected an export document with a settings object");
     }
-    if (!applySettingsDocument(store_, settings->serialize(), env_.channels, &err))
+    // A name twice is taken over, as at the start: the file can be the backup of such a configuration.
+    if (int const status = applySettingsDocument(store_, settings->serialize(), env_.channels, true, &err); status != 200)
     {
-        return error(400, err);
+        return error(status, err);
     }
+    warnDuplicateNames(store_.get());
     bridge_.settingsChanged();
     log::info("config_imported");
     return jsonResponse(200, "{\"ok\":true}");

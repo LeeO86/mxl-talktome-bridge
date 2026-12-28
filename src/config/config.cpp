@@ -456,7 +456,15 @@ std::vector<std::string> duplicateNames(BridgeSettings const& settings)
     return out;
 }
 
-std::string labelError(BridgeSettings const& before, BridgeSettings const& after)
+void warnDuplicateNames(BridgeSettings const& settings)
+{
+    for (auto const& names : duplicateNames(settings))
+    {
+        log::warn("channel_name_duplicate", {{"channels", names}, {"detail", "give each channel its own label: their NMOS labels and group hints are the same"}});
+    }
+}
+
+std::string labelError(BridgeSettings const& before, BridgeSettings const& after, bool duplicates)
 {
     constexpr std::size_t kMaxLabelBytes = 256;
     for (auto const& c : after.channels)
@@ -473,7 +481,7 @@ std::string labelError(BridgeSettings const& before, BridgeSettings const& after
         }
         for (auto const& other : after.channels)
         {
-            if (other.number != c.number && channelName(other) == channelName(c))
+            if (!duplicates && other.number != c.number && channelName(other) == channelName(c))
             {
                 return "channel " + std::to_string(c.number) + ": channel " + std::to_string(other.number) + " already has the name \"" + channelName(c) + "\"";
             }
