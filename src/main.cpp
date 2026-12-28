@@ -175,7 +175,13 @@ int main()
     api.setIndex(std::string(webui::indexHtml()));
 #endif
     HttpServer server;
-    server.setHandler([&api](HttpRequest const& request) { return api.handle(request); });
+    server.setHandler([&api](HttpRequest const& request) {
+        if (gSignal.load() != 0 && request.method != "GET")
+        {
+            return HttpResponse{503, "application/json", "{\"error\":\"the bridge is stopping\"}", {}};
+        }
+        return api.handle(request);
+    });
     if (!server.start(env.webPort))
     {
         log::error("port_bind_failed", {{"name", "WEB_PORT"}, {"port", std::to_string(env.webPort)}});

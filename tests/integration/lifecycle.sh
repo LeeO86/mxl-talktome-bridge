@@ -77,6 +77,9 @@ done
 for _ in $(seq 60); do [ "$(status 'sum(p["sessions_created"] > 0 for p in d["ports"])')" = 2 ] && break; sleep 0.5; done
 [ "$(status 'sum(p["sessions_created"] > 0 for p in d["ports"])')" = 2 ] || fail "the two ports have no sessions"
 docker pause "$TTM" >/dev/null
+docker kill -s TERM "$BRIDGE" >/dev/null
+STATUS=$($CURL -s -m 3 -o /dev/null -w '%{http_code}' -X PUT -d '{}' "http://127.0.0.1:$WEB_HOST/api/v1/settings" || true)
+[ "$STATUS" = 503 ] || fail "a change after SIGTERM got $STATUS, expected 503"
 docker stop -t 20 "$BRIDGE" >/dev/null
 docker unpause "$TTM" >/dev/null
 CODE=$(docker inspect -f '{{.State.ExitCode}}' "$BRIDGE")

@@ -165,6 +165,9 @@ time, so a TalkToMe that does not answer cannot leave the node or the domain beh
 | `PUT /api/v1/talktome/api-key` | Body `{"api_key":"…"}`: sets the key when it does not come from the environment (write-only) |
 | `GET /api/v1/talktome/directory?production_id=N` | TalkToMe's productions and the users of production N (0 = primary), read live with the companion API key: `{"available", "productions": [{id, name}], "users": [{id, name}]}`, or `available: false` with `reason` and `error` |
 
+Limits: a request body of 1 MiB, 64 levels of nested JSON, 64 requests open at once (a new one closes the
+oldest), 5 s without data before a request is complete, 64 web UI pages. After SIGTERM changes get 503.
+
 The NMOS node serves IS-04 v1.3 and IS-05 v1.2 only (the MXL transport needs IS-05 v1.2); the
 device advertises one `urn:x-nmos:control:sr-ctrl/v1.2` control.
 

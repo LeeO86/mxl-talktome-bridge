@@ -17,6 +17,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-NMOS-10 | two channels with the same label get the same labels and the same group hints |
 | MF-NMOS-22, MF-NMOS-26 | a return sender accepts `master_enable: false`, but its flow is still written |
 | MF-HLT-1 | `/livez` answers while the process runs; it does not look at the media thread |
+| MF-SHD-1 | the audio readers and all writers are released before the NMOS DELETE, the feed video readers only beside it, with the TalkToMe sessions |
 | MF-GPU-1, MF-GPU-3 | GPU memory is not measured; a lack of GPU memory or encoder sessions is not tested |
 | MF-REL-1 | the tags `X.Y` and `X` move with every release (`X.Y.Z` does not) |
 | MF-REL-4 | the release image runs the unit tests; the integration tests run in another workflow that does not block it |
@@ -130,7 +131,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-HLT-1 | gap | see above; it does not depend on anything external |
 | MF-HLT-2 | met | `nmos_state.py`: 503 with reason, 200 after the registration, 200 with the registry lost. After an unclean stop an old entry in the registry also counts as registered |
 | MF-HLT-3 | met | `nmos_state.py` runs without TalkToMe |
-| MF-HLT-4 | met | one thread per request, slow WebSocket clients are closed (`src/ops/httpserver.cpp`); not measured under full load |
+| MF-HLT-4 | met | `http_flood.py`: both answer within 3 s with 1100 idle connections and an open web UI page; at most 64 requests are open, the oldest makes room; slow WebSocket clients are closed. Not measured with a fully loaded CPU |
 | MF-HLT-5 | n/a | the start takes about a second |
 | MF-HLT-6 | met | README, Exit codes; 75, 78 and 143 seen in runs |
 
@@ -138,7 +139,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 
 | Id | Status | Evidence |
 | --- | --- | --- |
-| MF-SHD-1 | met | `lifecycle.sh`, also with a TalkToMe that does not answer |
+| MF-SHD-1 | gap | `lifecycle.sh`: exit 143, node and domain gone in time, also with a TalkToMe that does not answer. The order is not kept for the feed video: see above |
 | MF-SHD-2 | met | `removeOwnDomain` reads the id again and refuses when another domain is inside; unit test |
 | MF-SHD-3 | met | no child processes; the TalkToMe calls end with the time limit |
 | MF-SHD-4 | met | the time limit ends the process. A registry that hangs is not tested |
@@ -223,7 +224,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-SEC-2 | met | run with all capabilities dropped and `no-new-privileges` |
 | MF-SEC-3 | met | run with a read-only root and no temporary directory |
 | MF-SEC-4 | n/a | the bridge writes flows |
-| MF-SEC-5 | met | no files are uploaded; a request body has a limit of 1 MiB |
+| MF-SEC-5 | met | no files are uploaded; a request body has a limit of 1 MiB, JSON one of 64 levels |
 | MF-RES-1 | met | README, Resources |
 | MF-RES-2 | met | no CPU numbers are used |
 | MF-RES-3 | n/a | no memory checks |
