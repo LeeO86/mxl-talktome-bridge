@@ -202,7 +202,7 @@ TEST_CASE("yes/no settings and the log level take only known words")
     for (auto const& [text, value] : EnvLookup{{"true", "1"}, {"1", "1"}, {"Yes", "1"}, {"ON", "1"}, {"false", ""}, {"0", ""}, {"no", ""}, {"Off", ""}})
     {
         ConfigError err;
-        auto const c = parseEnv({{"NMOS_HOST_ADDRESS", "10.1.2.3"}, {"MXL_CLEANUP_ON_EXIT", text}, {"LOG_LEVEL", "WARN"}}, err);
+        auto const c = parseEnv({{"NMOS_HOST_ADDRESS", "10.1.2.3"}, {"MXL_CLEANUP_ON_EXIT", text}, {"LOG_LEVEL", " WARN "}}, err);
         CHECK(err.empty());
         CHECK(c.mxlCleanupOnExit == !value.empty());
     }

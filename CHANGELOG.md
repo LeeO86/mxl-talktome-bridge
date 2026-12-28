@@ -13,16 +13,20 @@ wrong log level ends the start.
 - **IS-05 `master_enable: false` on a return sender now stops the writing.** Its MXL flow goes from the
   disk and every reader loses it; `true` brings the same flow id back within a second. Before, the
   flow was still written. The TalkToMe port, the other channels and the receivers go on. The state is
-  kept over a restart (new key `return_enabled` in `bridge.json`; an older version ignores it, writes
-  all returns and forgets it).
+  kept over a restart (new key `return_enabled` in `bridge.json`; an older version ignores it and
+  writes all returns). After a downgrade the sender goes off again with the next update, unless the
+  older version has saved its settings in between.
 - **`/livez` answers 503 when the audio thread or a feed video thread has not moved for 10 s**, with the
   name of the thread in the body and in the log (`media_thread_stalled`). With a liveness probe,
   Kubernetes then restarts the pod. A missing TalkToMe, registry or input never causes it.
+  It stays 503 as long as the thread hangs, also when TalkToMe switches the feed video off.
 - **`MXL_HISTORY_DURATION_NS` and `STATE_DIR` now work**, as second names of `MXL_HISTORY_DURATION` (in
   nanoseconds) and `CONFIG_DIR`. A value that was set and ignored before now takes effect: with
   another state directory the bridge starts without its settings and with a new bridge id. Both names
-  set to different values end the start with 78.
-- **A wrong `LOG_LEVEL` ends the start with 78.** Before, it counted as `info`.
+  set to different values end the start with 78, and so does an `MXL_HISTORY_DURATION_NS` that is not a
+  whole number above 0 (`200ms`, `0`).
+- **A wrong `LOG_LEVEL` ends the start with 78**, for example `critical`, `notice` or `5`. Before,
+  it counted as `info`. Capital letters and spaces around the word are fine.
 - **Two channels can no longer get the same name.** `PUT /api/v1/settings` and the import answer 400 for a
   label that another channel has (an empty label is `Channel N`), and for one longer than 256 bytes. A
   `bridge.json` that already has a name twice still starts and keeps running, with the warning
@@ -37,14 +41,19 @@ wrong log level ends the start.
 - The log has `sender_disabled` and `sender_enabled` with the sender and the address of the client.
 - `THIRD_PARTY_LICENSES.md` lists everything the image ships; the image has the licence texts in
   `/usr/share/doc/`.
-- A release image is built only after all unit and integration tests of its commit have passed. The
+- A release image is built only after all unit and integration tests of its commit have passed, also in
+  a run started by hand. An existing version is never replaced, and other tag names are refused. The
   release notes name the MXL commit and what was tested.
 - Integration tests `start_errors.sh` and `liveness.sh`; `nmos_state.py` switches senders off and on.
 
 ### Changed
 
 - A return flow that could not be made is tried again every 5 s. Before, only a restart helped.
-- Return flows are opened beside the audio thread, so opening one does not delay the others.
+- Return flows are opened beside the audio thread, so opening one does not delay the others. A look-up
+  that hangs in another MXL domain does not hold up a sender.
+- The flow of a sender that is off, left on the disk by a killed run, is removed at the start (log
+  `return_flow_left_removed`); never one that another process writes.
+- Domain ids are compared as UUIDs: capital letters do not make another id.
 - A settings change from the web UI or the API that cannot be saved is refused and not used. Before, it
   was used until the next restart.
 - On SIGTERM the feed video and its MXL reader stop before the node is deregistered. Before, they

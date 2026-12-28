@@ -15,14 +15,13 @@ BRIDGE_IP=172.30.77.30
 QUERY_HOST=${QUERY_HOST:-13211}
 PY_IMAGE=${PY_IMAGE:-python:3.12-slim}
 cleanup() {
-  docker rm -f "$BRIDGE" "$TTM" "$REG" >/dev/null 2>&1 || true
+  docker rm -f "$BRIDGE" "$TTM" "$REG" "$VOL-keep" >/dev/null 2>&1 || true
   docker volume rm "$VOL" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 docker network create --subnet "$SUBNET" "$NET" >/dev/null 2>&1 || true
-# A tmpfs volume, so the domain can be checked after the bridge has exited.
-docker volume create --driver local --opt type=tmpfs --opt device=tmpfs --opt o=size=256m,uid=1000,gid=1000 "$VOL" >/dev/null
+mxl_volume "$VOL" "$IMAGE"
 
 log "start the fake registry and TalkToMe"
 docker run -d --name "$REG" --network "$NET" --ip "$REG_IP" --user 1000:1000 -p "127.0.0.1:$QUERY_HOST:3211" \
@@ -45,7 +44,7 @@ DOMAIN=$($CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/nmos" | json 'd["domain_id"
 HREF=$($CURL -s "http://127.0.0.1:$QUERY_HOST/x-nmos/query/v1.3/nodes/$NODE" | json 'd["href"]')
 log "ready: node $NODE registered (href $HREF), domain $DOMAIN"
 case "$HREF" in "http://$BRIDGE_IP:"*) ;; *) fail "the node href is not the pod IP: $HREF" ;; esac
-docker run --rm --user 1000:1000 --entrypoint /bin/ls -v "$VOL:/mxl" "$IMAGE" "/mxl/$DOMAIN" >/dev/null || fail "own domain missing while running"
+[ "$(mxl_left "$VOL")" = "$DOMAIN" ] || fail "own domain missing while running"
 
 log "bad requests do not end the process"
 $CURL -s -m 3 -o /dev/null -H 'Content-Length: abc' "http://127.0.0.1:$WEB_HOST/livez" || true
@@ -61,7 +60,7 @@ CODE=$(docker inspect -f '{{.State.ExitCode}}' "$BRIDGE")
 [ "$CODE" = 143 ] || { docker logs "$BRIDGE" | tail -20; fail "exit code $CODE, expected 143"; }
 STATUS=$($CURL -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$QUERY_HOST/x-nmos/query/v1.3/nodes/$NODE")
 [ "$STATUS" = 404 ] || fail "node still registered after SIGTERM ($STATUS)"
-LEFT=$(docker run --rm --user 1000:1000 --entrypoint /bin/sh -v "$VOL:/mxl" "$IMAGE" -c 'ls -A /mxl')
+LEFT=$(mxl_left "$VOL")
 [ -z "$LEFT" ] || fail "left behind in the MXL root: $LEFT"
 docker logs "$BRIDGE" 2>&1 | grep -q '"event":"stopped"' || fail "no clean stop in the log"
 
@@ -95,6 +94,6 @@ ORDER=$(docker logs "$BRIDGE" 2>&1 | grep -oE '"event":"(feed_video_released|nmo
 [ "$ORDER" = "feed_video_released nmos_deregister" ] || fail "the feed video was not released before the NMOS DELETE: $ORDER"
 STATUS=$($CURL -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$QUERY_HOST/x-nmos/query/v1.3/nodes/$NODE")
 [ "$STATUS" = 404 ] || fail "TalkToMe silent: node still registered after SIGTERM ($STATUS)"
-LEFT=$(docker run --rm --user 1000:1000 --entrypoint /bin/sh -v "$VOL:/mxl" "$IMAGE" -c 'ls -A /mxl')
+LEFT=$(mxl_left "$VOL")
 [ -z "$LEFT" ] || fail "TalkToMe silent: left behind in the MXL root: $LEFT"
 log "PASS: exit 143, deregistered, domain removed, also with a silent TalkToMe"

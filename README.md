@@ -186,8 +186,9 @@ IS-05 `master_enable` on a return sender does what BCP-007-03 says:
 
 IS-05, the IS-04 `subscription.active`, the disk and `/readyz` (a sender that is off is not missing)
 agree; whether there is a signal does not matter. The state is kept in `bridge.json`
-(`return_enabled`) over a restart; a version before it ignores the key, writes all returns and
-forgets it. Only an IS-05 activation changes it, not the settings API and not an import. The log has
+(`return_enabled`) over a restart; a version before it ignores the key and writes all returns,
+and with the next update the sender is off again. When the file cannot be written (log
+`connection_not_saved`) the change holds only until the restart. Only an IS-05 activation changes it, not the settings API and not an import. The log has
 `sender_disabled` and `sender_enabled` with the sender, the channel and the address of the client; the
 web UI shows "off by NMOS".
 
@@ -368,6 +369,7 @@ tests/integration/lifecycle.sh mxl-talktome-bridge:dev             # §9 test 8
 tests/integration/nmos_state.py mxl-talktome-bridge:dev            # readiness, IS-04/IS-05 state, senders off and on, restart
 tests/integration/start_errors.sh mxl-talktome-bridge:dev          # wrong settings end the start with 78
 tests/integration/liveness.sh mxl-talktome-bridge:dev              # /livez, also with an audio thread that hangs
+tests/integration/feed_video_hang.sh mxl-talktome-bridge:dev       # a feed video thread that hangs
 tests/integration/talktome.sh mxl-talktome-bridge:dev              # §9 tests 1–4, 6, 7 (5 with NETEM=1)
 tests/integration/own_domain_overlap.sh mxl-talktome-bridge:dev    # two instances with the same settings
 tests/integration/reopen.sh mxl-talktome-bridge:dev                # source flows paused, deleted, replaced
@@ -441,3 +443,5 @@ The return mix applies TalkToMe's volumes the same way TalkToMe's own bridge cli
 MIT, see [LICENSE](LICENSE). The image also contains third-party software (MXL, nmos-cpp, FFmpeg
 LGPL, Opus, OpenH264 and others): [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) lists all of it, and
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) says how it is used.
+The bridge is linked with no GPL library (FFmpeg is built as LGPL, without x264). The Ubuntu base of the
+image has separate programs under the GPL, for example bash.

@@ -54,6 +54,8 @@ jobs:
         run: tests/integration/start_errors.sh mxl-talktome-bridge:ci
       - name: Liveness and an audio thread that hangs
         run: tests/integration/liveness.sh mxl-talktome-bridge:ci
+      - name: A feed video thread that hangs
+        run: tests/integration/feed_video_hang.sh mxl-talktome-bridge:ci
       - name: Start, ready, SIGTERM, deregistered, domain removed
         run: tests/integration/lifecycle.sh mxl-talktome-bridge:ci
       - name: Two instances overlap, the domain stays

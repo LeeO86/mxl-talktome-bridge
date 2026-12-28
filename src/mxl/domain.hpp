@@ -41,6 +41,9 @@ bool ensureOutputDomain(std::string const& path, std::string const& id, std::int
 // Deletes path when its domain_def.json id matches. Refuses an empty path, "/", another or no id, and
 // a path that contains another domain or a flow that another process writes. Release the own writers first.
 bool removeOwnDomain(std::string const& path, std::string const& id);
+// Removes a flow of the own domain that a killed run left behind. False when there is none, or when a
+// process writes it (its writer holds the lock on the data file).
+bool removeDeadFlow(std::string const& path, std::string const& flowId);
 
 // One part of an MXL audio slice: channel c's samples start at data + c * stride.
 struct SampleFragment

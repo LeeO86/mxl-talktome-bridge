@@ -2,6 +2,7 @@
 
 #include "util/jsonutil.hpp"
 #include "util/logging.hpp"
+#include "util/uuid.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -82,7 +83,7 @@ bool ensureOutputDomain(std::string const& path, std::string const& id, std::int
     {
         std::string parseError;
         auto const existing = json::fieldString(json::parse(readText(def), &parseError), "id", "");
-        if (existing != id)
+        if (!sameId(existing, id))
         {
             if (error != nullptr)
             {
@@ -113,7 +114,7 @@ bool removeOwnDomain(std::string const& path, std::string const& id)
     }
     std::string parseError;
     auto const existing = json::fieldString(json::parse(readText(std::filesystem::path(path) / "domain_def.json"), &parseError), "id", "");
-    if (existing != id)
+    if (!sameId(existing, id))
     {
         log::error("mxl_domain_cleanup_refused", {{"path", path}, {"existing", existing}, {"wanted", id}});
         return false;
@@ -143,6 +144,21 @@ bool removeOwnDomain(std::string const& path, std::string const& id)
     }
     log::info("mxl_domain_removed", {{"path", path}, {"id", id}});
     return true;
+}
+
+bool removeDeadFlow(std::string const& path, std::string const& flowId)
+{
+    auto const flow = std::filesystem::path(path) / (flowId + ".mxl-flow");
+    int const fd = ::open((flow / "data").c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+    {
+        return false;
+    }
+    std::error_code ec;
+    // The lock is kept until the files are gone, so no writer can take the flow over in between.
+    bool const removed = ::flock(fd, LOCK_EX | LOCK_NB) == 0 && std::filesystem::remove_all(flow, ec) > 0 && !ec;
+    ::close(fd);
+    return removed;
 }
 
 std::string domainsJson(std::vector<DomainRecord> const& domains, std::string const& ownId)

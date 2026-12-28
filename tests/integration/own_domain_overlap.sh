@@ -11,11 +11,11 @@ B=$PREFIX-ov-b
 C=$PREFIX-ov-c
 VOL=$PREFIX-ov-mxl
 cleanup() {
-  docker rm -f "$A" "$B" "$C" >/dev/null 2>&1 || true
+  docker rm -f "$A" "$B" "$C" "$VOL-keep" >/dev/null 2>&1 || true
   docker volume rm "$VOL" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
-docker volume create --driver local --opt type=tmpfs --opt device=tmpfs --opt o=size=256m,uid=1000,gid=1000 "$VOL" >/dev/null
+mxl_volume "$VOL" "$IMAGE"
 
 run() { # run NAME [docker args]
   local name=$1
@@ -47,6 +47,6 @@ CODE=$(timeout 30 docker wait "$C")
 log "ok: a start with a used port ended with 75, the domain is the same"
 
 docker stop -t 20 "$A" >/dev/null
-LEFT=$(docker run --rm --user 1000:1000 --entrypoint /bin/sh -v "$VOL:/mxl" "$IMAGE" -c 'ls -A /mxl')
+LEFT=$(mxl_left "$VOL")
 [ -z "$LEFT" ] || fail "the last instance left behind: $LEFT"
 log "PASS: the domain goes only with the last instance"

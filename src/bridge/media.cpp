@@ -30,6 +30,7 @@ struct MediaEngine::Channel
     std::unique_ptr<MxlAudioWriter> writer; // null while the return is off
     bool switching = false;                 // a WriterJob of this channel is under way
     bool returnMissing = true;              // the return is on and could not be made (yet)
+    bool started = false;                   // the first WriterJob was given
     std::int64_t retryMs = 0;
     MxlAudioReader reader;
     std::string openedDomain;
@@ -103,7 +104,8 @@ MediaEngine::~MediaEngine()
 void MediaEngine::start()
 {
     running_.store(true);
-    helperThread_ = std::thread([this] { helperLoop(); });
+    searchThread_ = std::thread([this] { searchLoop(); });
+    writerThread_ = std::thread([this] { writerLoop(); });
     thread_ = std::thread([this] { run(); });
 }
 
@@ -115,13 +117,16 @@ void MediaEngine::stop()
     {
         thread_.join();
     }
-    if (helperThread_.joinable())
     {
+        std::lock_guard const lock(helperMu_);
+    }
+    helperCv_.notify_all();
+    for (auto* helper : {&writerThread_, &searchThread_})
+    {
+        if (helper->joinable())
         {
-            std::lock_guard const lock(helperMu_);
+            helper->join();
         }
-        helperCv_.notify_all();
-        helperThread_.join();
     }
     beat_.end();
     // Release the readers and writers (SPECIFICATION.md §11.4, first shutdown step).
@@ -314,9 +319,11 @@ void MediaEngine::switchWriters()
             c->returnMissing = false;
             c->retryMs = 0;
         }
-        if (!c->switching && c->flows.returnOn != (c->writer != nullptr) && now >= c->retryMs)
+        // A sender that is off at the start gets a job too: a killed run can have left its flow.
+        if (!c->switching && (!c->started || c->flows.returnOn != (c->writer != nullptr)) && now >= c->retryMs)
         {
             c->switching = true;
+            c->started = true;
             jobs.push_back({c->flows.number, c->flows.returnOn, c->flows.returnFlowId, c->flows.label, std::move(c->writer)});
         }
         ready = ready && !c->returnMissing;
@@ -337,6 +344,10 @@ void MediaEngine::doWriterJob(WriterJob& job)
     job.writer.reset();
     if (!job.open)
     {
+        if (removeDeadFlow(output_->path(), job.flowId))
+        {
+            log::info("return_flow_left_removed", {{"channel", std::to_string(job.channel)}, {"flow", job.flowId}});
+        }
         return;
     }
     try
@@ -349,21 +360,30 @@ void MediaEngine::doWriterJob(WriterJob& job)
     }
 }
 
-void MediaEngine::helperLoop()
+void MediaEngine::writerLoop()
 {
     std::unique_lock lock(helperMu_);
     while (running_.load())
     {
-        if (!writerJobs_.empty())
+        if (writerJobs_.empty())
         {
-            auto job = std::move(writerJobs_.front());
-            writerJobs_.erase(writerJobs_.begin());
-            lock.unlock();
-            doWriterJob(job);
-            lock.lock();
-            writersDone_.push_back(std::move(job));
+            helperCv_.wait(lock);
             continue;
         }
+        auto job = std::move(writerJobs_.front());
+        writerJobs_.erase(writerJobs_.begin());
+        lock.unlock();
+        doWriterJob(job);
+        lock.lock();
+        writersDone_.push_back(std::move(job));
+    }
+}
+
+void MediaEngine::searchLoop()
+{
+    std::unique_lock lock(helperMu_);
+    while (running_.load())
+    {
         if (searches_.empty())
         {
             helperCv_.wait(lock);

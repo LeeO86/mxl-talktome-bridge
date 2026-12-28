@@ -2,7 +2,9 @@
 
 #include "util/sha1.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdio>
 
 namespace ttb
@@ -107,6 +109,12 @@ std::string uuidV5(std::string_view namespaceUuid, std::string_view name)
     out[6] = static_cast<std::uint8_t>((out[6] & 0x0f) | 0x50);
     out[8] = static_cast<std::uint8_t>((out[8] & 0x3f) | 0x80);
     return formatUuid(out);
+}
+
+bool sameId(std::string_view a, std::string_view b)
+{
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+        [](unsigned char x, unsigned char y) { return std::tolower(x) == std::tolower(y); });
 }
 
 std::string shortId(std::string_view uuid)

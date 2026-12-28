@@ -2,7 +2,8 @@ name: Container
 
 # Image publishing and releases (SPECIFICATION.md §11.4): main -> nightly-dev + git-<sha7>;
 # a vX.Y.Z tag -> all tests of ci.yaml, then the image X.Y.Z, then the GitHub release with the CHANGELOG
-# section and the image digest. A release tag is never moved, and there is no moving X.Y, X or latest. The pins come from the build args in docker/Dockerfile.
+# section and the image digest. A release tag is never moved, and there is no moving X.Y, X or latest.
+# Every run on a tag goes this way, also one started by hand, and any other tag name is refused. The pins come from the build args in docker/Dockerfile.
 on:
   push:
     branches: [main]
@@ -21,7 +22,7 @@ env:
 
 jobs:
   tests:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/')
     uses: ./.github/workflows/ci.yaml
     permissions:
       contents: read
@@ -29,7 +30,7 @@ jobs:
   build-and-push:
     # Without a tag the tests are skipped here (they run as their own workflow).
     needs: tests
-    if: ${{ !cancelled() && (needs.tests.result == 'success' || !startsWith(github.ref, 'refs/tags/v')) }}
+    if: ${{ !cancelled() && (needs.tests.result == 'success' || !startsWith(github.ref, 'refs/tags/')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -45,8 +46,9 @@ jobs:
         run: echo "name=${REGISTRY}/${IMAGE_NAME,,}" >> "$GITHUB_OUTPUT"
 
       - name: Tag matches src/version.hpp, the CHANGELOG and the attached deploy file
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/')
         run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::the tag ${GITHUB_REF_NAME} is not vX.Y.Z"; exit 1; }
           version="${GITHUB_REF_NAME#v}"
           grep -q "kVersion\[\] = \"${version}\"" src/version.hpp || { echo "::error file=src/version.hpp::kVersion is not ${version}"; exit 1; }
           grep -q "^## \[${version}\]" CHANGELOG.md || { echo "::error file=CHANGELOG.md::no section '## [${version}]'"; exit 1; }
@@ -62,15 +64,17 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Release tags are never moved
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/')
         env:
           IMAGE: ${{ steps.image.outputs.name }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          if docker buildx imagetools inspect "${IMAGE}:${version}" >/dev/null 2>&1; then
+          if answer=$(docker buildx imagetools inspect "${IMAGE}:${version}" 2>&1); then
             echo "::error::${IMAGE}:${version} already exists; a release tag is never moved (tag a new version instead)"
             exit 1
           fi
+          # Only a clear "not found" goes on: no access or no network does not say that it is free.
+          grep -qF "${IMAGE}:${version}: not found" <<<"$answer" || { echo "::error::cannot tell whether ${IMAGE}:${version} exists: ${answer}"; exit 1; }
 
       - name: Compute image tags
         id: meta
@@ -107,7 +111,7 @@ jobs:
 
   release:
     # Named explicitly: with an own condition above, the default one would also look at skipped jobs.
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.build-and-push.result == 'success' }}
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && needs.build-and-push.result == 'success' }}
     needs: build-and-push
     runs-on: ubuntu-24.04
     permissions:
