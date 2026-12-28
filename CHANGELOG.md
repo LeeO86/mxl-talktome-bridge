@@ -23,6 +23,10 @@ wrong log level ends the start.
   another state directory the bridge starts without its settings and with a new bridge id. Both names
   set to different values end the start with 78.
 - **A wrong `LOG_LEVEL` ends the start with 78.** Before, it counted as `info`.
+- **Two channels can no longer get the same name.** `PUT /api/v1/settings` and the import answer 400 for a
+  label that another channel has (an empty label is `Channel N`), and for one longer than 256 bytes. A
+  `bridge.json` that already has a name twice still starts and keeps running, with the warning
+  `channel_name_duplicate` in the log and a mark in the web UI.
 - **No more image tags `X.Y`, `X` and `latest`.** Use the full version or the digest. The existing ones
   stay where they are.
 
@@ -41,6 +45,10 @@ wrong log level ends the start.
 
 - A return flow that could not be made is tried again every 5 s. Before, only a restart helped.
 - Return flows are opened beside the audio thread, so opening one does not delay the others.
+- A settings change from the web UI or the API that cannot be saved is refused and not used. Before, it
+  was used until the next restart.
+- On SIGTERM the feed video and its MXL reader stop before the node is deregistered. Before, they
+  stopped beside it.
 
 ## [1.2.0] - 2026-12-28
 

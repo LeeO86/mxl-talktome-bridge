@@ -13,9 +13,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 
 | Id | Gap |
 | --- | --- |
-| MF-NMOS-10 | two channels with the same label get the same labels and the same group hints |
 | MF-HLT-4 | 1200 idle connections on the NMOS port, with a limit of 1024 open files, take `/livez` away and use 220 % CPU (measured). The limits of the web server cover only `WEB_PORT` |
-| MF-SHD-1 | the audio readers and all writers are released before the NMOS DELETE, the feed video readers only beside it, with the TalkToMe sessions |
 | MF-GPU-1, MF-GPU-3 | GPU memory is not measured; a lack of GPU memory or encoder sessions is not tested |
 
 ## 1 About this document
@@ -87,7 +85,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-NMOS-7 | met | `nmos_state.py`: tags on node and device |
 | MF-NMOS-8 | met | `<label>:Return`, `<label>:Talk`, `<label>:Feed video` |
 | MF-NMOS-9 | met | README, Resources (labels) |
-| MF-NMOS-10 | gap | see above; unique as long as the channel labels are |
+| MF-NMOS-10 | met | `nmos_state.py`: a channel name that another channel has is refused. Deviation: a `bridge.json` that has a name twice still starts, with a warning |
 | MF-NMOS-11 | met | `nmos_state.py`: node and registry. Deviation: the web UI does not warn |
 | MF-NMOS-12 | met | the ports follow from `CHANNELS` |
 | MF-NMOS-13 | met | README, Settings |
@@ -134,7 +132,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 
 | Id | Status | Evidence |
 | --- | --- | --- |
-| MF-SHD-1 | gap | `lifecycle.sh`: exit 143, node and domain gone in time, also with a TalkToMe that does not answer. The order is not kept for the feed video: see above |
+| MF-SHD-1 | met | `lifecycle.sh`: exit 143, node and domain gone in time, also with a TalkToMe that does not answer; the feed video is released before the NMOS DELETE |
 | MF-SHD-2 | met | `removeOwnDomain` reads the id again and refuses when another domain is inside or another process writes a flow; unit test, `own_domain_overlap.sh` |
 | MF-SHD-3 | met | no child processes; the TalkToMe calls end with the time limit |
 | MF-SHD-4 | met | the time limit ends the process. A registry that hangs is not tested |
