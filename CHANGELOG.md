@@ -40,7 +40,8 @@ All notable changes to this project are documented here. The format follows
 - Shutdown with a TalkToMe that does not answer: the bridge waited for it until the time limit, and
   the node stayed in the registry and the own MXL domain on the disk. Now both are removed first.
 - Shutdown could end with exit 139 instead of 143, very rarely: a race in WebSocket++ (part of the
-  NMOS node) when its port is closed. The image build corrects the order in that library.
+  NMOS node) when the listener is stopped from another thread (as nmos-cpp does). The image build
+  changes the order of two lines in that library, which makes it much less likely.
 - After SIGTERM the web API refuses changes with 503; reading still works until the end.
 - IS-04 and IS-05 agree: the return sender is active in both, a PATCH with `auto` on a sender keeps
   its flow id, and after a restart the receivers have their IS-04 subscription, sender id and staged

@@ -17,6 +17,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-NMOS-10 | two channels with the same label get the same labels and the same group hints |
 | MF-NMOS-22, MF-NMOS-26 | a return sender accepts `master_enable: false`, but its flow is still written |
 | MF-HLT-1 | `/livez` answers while the process runs; it does not look at the media thread |
+| MF-HLT-4 | 1200 idle connections on the NMOS port, with a limit of 1024 open files, take `/livez` away and use 220 % CPU (measured). The limits of the web server cover only `WEB_PORT` |
 | MF-SHD-1 | the audio readers and all writers are released before the NMOS DELETE, the feed video readers only beside it, with the TalkToMe sessions |
 | MF-GPU-1, MF-GPU-3 | GPU memory is not measured; a lack of GPU memory or encoder sessions is not tested |
 | MF-REL-1 | the tags `X.Y` and `X` move with every release (`X.Y.Z` does not) |
@@ -131,7 +132,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-HLT-1 | gap | see above; it does not depend on anything external |
 | MF-HLT-2 | met | `nmos_state.py`: 503 with reason, 200 after the registration, 200 with the registry lost. After an unclean stop an old entry in the registry also counts as registered |
 | MF-HLT-3 | met | `nmos_state.py` runs without TalkToMe |
-| MF-HLT-4 | met | `http_flood.py`: both answer within 3 s with 1100 idle connections and an open web UI page; at most 64 requests are open, the oldest makes room; slow WebSocket clients are closed. Not measured with a fully loaded CPU |
+| MF-HLT-4 | gap | idle connections on the NMOS port: see above. On `WEB_PORT` it holds, `http_flood.py`: both answer within 3 s with 1100 idle connections and an open web UI page; at most 64 requests are open, the oldest makes room; slow WebSocket clients are closed. Not measured with a fully loaded CPU |
 | MF-HLT-5 | n/a | the start takes about a second |
 | MF-HLT-6 | met | README, Exit codes; 75, 78 and 143 seen in runs |
 
