@@ -33,6 +33,11 @@ void write(LogLevel level, char const* name, std::string const& event, std::vect
 }
 } // namespace
 
+bool log::isLevel(std::string const& name)
+{
+    return name == "error" || name == "warn" || name == "warning" || name == "info" || name == "debug" || name == "trace";
+}
+
 void log::setLevel(std::string const& name)
 {
     if (name == "error")

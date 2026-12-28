@@ -1,10 +1,12 @@
 #include "config/config.hpp"
 
 #include "util/jsonutil.hpp"
+#include "util/logging.hpp"
 #include "util/net.hpp"
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <fstream>
 #include <sstream>
 #include <tuple>
@@ -115,6 +117,49 @@ std::int64_t durationNs(EnvLookup const& env, std::string const& key, std::int64
     return fallback;
 }
 
+// MXL_HISTORY_DURATION and its second name MXL_HISTORY_DURATION_NS (whole nanoseconds).
+std::int64_t historyNs(EnvLookup const& env, std::int64_t fallback, ConfigError& error)
+{
+    auto const older = durationNs(env, "MXL_HISTORY_DURATION", fallback, error);
+    auto const text = trim(get(env, "MXL_HISTORY_DURATION_NS"));
+    if (text.empty())
+    {
+        return older;
+    }
+    std::int64_t value = 0;
+    auto const [end, code] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (code != std::errc{} || end != text.data() + text.size() || value <= 0)
+    {
+        error.messages.push_back("MXL_HISTORY_DURATION_NS: must be a positive whole number of nanoseconds (got \"" + text + "\")");
+        return older;
+    }
+    if (!get(env, "MXL_HISTORY_DURATION").empty() && value != older)
+    {
+        error.messages.push_back("MXL_HISTORY_DURATION_NS and MXL_HISTORY_DURATION are the same setting and differ");
+    }
+    return value;
+}
+
+// CONFIG_DIR and its second name STATE_DIR.
+std::string stateDir(EnvLookup const& env, std::string const& fallback, ConfigError& error)
+{
+    auto const path = [&env](std::string const& key) {
+        auto text = get(env, key);
+        while (text.size() > 1 && text.back() == '/')
+        {
+            text.pop_back();
+        }
+        return text;
+    };
+    auto const older = path("CONFIG_DIR");
+    auto const standard = path("STATE_DIR");
+    if (!older.empty() && !standard.empty() && older != standard)
+    {
+        error.messages.push_back("STATE_DIR and CONFIG_DIR are the same setting and differ");
+    }
+    return !older.empty() ? older : (!standard.empty() ? standard : fallback);
+}
+
 std::string readSecretFile(std::string const& path, ConfigError& error)
 {
     std::ifstream in(path);
@@ -207,7 +252,7 @@ EnvConfig parseEnv(EnvLookup const& env, ConfigError& error)
     c.mxlDomainScanPath = get(env, "MXL_DOMAIN_SCAN_PATH", c.mxlDomainScanPath);
     c.mxlOutputDomainId = get(env, "MXL_OUTPUT_DOMAIN_ID");
     c.mxlOutputDomainDir = get(env, "MXL_OUTPUT_DOMAIN_DIR");
-    c.mxlHistoryNs = durationNs(env, "MXL_HISTORY_DURATION", c.mxlHistoryNs, error);
+    c.mxlHistoryNs = historyNs(env, c.mxlHistoryNs, error);
     c.mxlCleanupOnExit = boolVar(env, "MXL_CLEANUP_ON_EXIT", false, error);
     c.shutdownTimeoutS = intVar(env, "SHUTDOWN_TIMEOUT_S", c.shutdownTimeoutS, 1, 600, error);
 
@@ -215,8 +260,12 @@ EnvConfig parseEnv(EnvLookup const& env, ConfigError& error)
     c.tslUdpPort = intVar(env, "TSL_UDP_PORT", c.tslUdpPort, 1, 65535, error);
     c.tslTcpPort = intVar(env, "TSL_TCP_PORT", c.tslTcpPort, 1, 65535, error);
 
-    c.configDir = get(env, "CONFIG_DIR", c.configDir);
+    c.configDir = stateDir(env, c.configDir, error);
     c.logLevel = lower(get(env, "LOG_LEVEL", c.logLevel));
+    if (!log::isLevel(c.logLevel))
+    {
+        error.messages.push_back("LOG_LEVEL: must be error, warn, info or debug (got \"" + c.logLevel + "\")");
+    }
 
     c.talktomeUrl = get(env, "TALKTOME_URL");
     while (!c.talktomeUrl.empty() && c.talktomeUrl.back() == '/')
@@ -343,13 +392,17 @@ std::string environmentJson(EnvLookup const& env, EnvConfig const& c)
         {"VIDEO_ENCODER", c.videoEncoder, false},
         {"VIDEO_BITRATE_KBPS", i(c.videoBitrateKbps), false},
     };
+    // Settings that can also come from another variable.
+    std::map<std::string, std::string> const otherName{
+        {"TALKTOME_API_KEY", "TALKTOME_API_KEY_FILE"}, {"MXL_HISTORY_DURATION", "MXL_HISTORY_DURATION_NS"}, {"CONFIG_DIR", "STATE_DIR"}};
     picojson::array list;
     for (auto const& [name, value, secret] : rows)
     {
         picojson::object o;
         o["name"] = picojson::value(name);
         o["value"] = picojson::value(value);
-        bool const fromEnv = !get(env, name).empty() || (name == "TALKTOME_API_KEY" && !get(env, "TALKTOME_API_KEY_FILE").empty());
+        auto const other = otherName.find(name);
+        bool const fromEnv = !get(env, name).empty() || (other != otherName.end() && !get(env, other->second).empty());
         o["origin"] = picojson::value(std::string(fromEnv ? "env" : "default"));
         o["secret"] = picojson::value(secret);
         list.emplace_back(o);

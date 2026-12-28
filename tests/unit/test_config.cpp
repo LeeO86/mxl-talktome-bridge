@@ -135,3 +135,47 @@ TEST_CASE("settings store: a failed save keeps the good file, a start with a kno
     ::unlink(file.c_str());
     ::rmdir(dir);
 }
+
+TEST_CASE("yes/no settings and the log level take only known words")
+{
+    for (auto const& [text, value] : EnvLookup{{"true", "1"}, {"1", "1"}, {"Yes", "1"}, {"ON", "1"}, {"false", ""}, {"0", ""}, {"no", ""}, {"Off", ""}})
+    {
+        ConfigError err;
+        auto const c = parseEnv({{"NMOS_HOST_ADDRESS", "10.1.2.3"}, {"MXL_CLEANUP_ON_EXIT", text}, {"LOG_LEVEL", "WARN"}}, err);
+        CHECK(err.empty());
+        CHECK(c.mxlCleanupOnExit == !value.empty());
+    }
+    for (std::string const key : {"MXL_CLEANUP_ON_EXIT", "NMOS_DNS_SD", "TSL_ENABLE", "TALKTOME_TLS_VERIFY", "LOG_LEVEL"})
+    {
+        ConfigError err;
+        parseEnv({{"NMOS_HOST_ADDRESS", "10.1.2.3"}, {key, "ture"}}, err);
+        REQUIRE(err.messages.size() == 1);
+        CHECK(err.messages[0].rfind(key + ":", 0) == 0);
+    }
+}
+
+TEST_CASE("second names of the history and the state directory")
+{
+    auto const parse = [](EnvLookup env, ConfigError& err) {
+        env["NMOS_HOST_ADDRESS"] = "10.1.2.3";
+        return parseEnv(env, err);
+    };
+    ConfigError err;
+    auto c = parse({{"MXL_HISTORY_DURATION_NS", "300000000"}, {"STATE_DIR", "/state"}}, err);
+    CHECK(c.mxlHistoryNs == 300'000'000);
+    CHECK(c.configDir == "/state");
+    c = parse({{"MXL_HISTORY_DURATION_NS", "300000000"}, {"MXL_HISTORY_DURATION", "0.3s"}, {"STATE_DIR", "/state/"}, {"CONFIG_DIR", "/state"}}, err);
+    CHECK(c.mxlHistoryNs == 300'000'000);
+    CHECK(c.configDir == "/state");
+    CHECK(err.empty());
+    parse({{"MXL_HISTORY_DURATION_NS", "300000000"}, {"MXL_HISTORY_DURATION", "200"}}, err);
+    CHECK(err.messages.size() == 1);
+    parse({{"STATE_DIR", "/state"}, {"CONFIG_DIR", "/config"}}, err);
+    CHECK(err.messages.size() == 2);
+    for (std::string const text : {"0", "-1", "200ms", "1e8"})
+    {
+        ConfigError bad;
+        parse({{"MXL_HISTORY_DURATION_NS", text}}, bad);
+        CHECK(bad.messages.size() == 1);
+    }
+}
