@@ -180,6 +180,15 @@ void Bridge::start()
 void Bridge::stopMedia()
 {
     engine_->stop();
+    if (ctx_.stopping.exchange(true))
+    {
+        return;
+    }
+    std::lock_guard const lock(mu_);
+    for (auto const& [id, port] : ports_)
+    {
+        port->stopVideo();
+    }
 }
 
 void Bridge::stop()

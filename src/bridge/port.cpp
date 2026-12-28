@@ -67,6 +67,17 @@ void Port::stop(bool closeSession)
     teardown(closeSession, "bridge-stop");
 }
 
+void Port::stopVideo()
+{
+    // Joined under the lock, so the reader is closed when this returns, whoever stops the video.
+    std::lock_guard const lock(mu_);
+    if (video_)
+    {
+        video_->stop();
+        log::info("feed_video_released", {{"port", config_.id}});
+    }
+}
+
 void Port::update(TtmPort const& config)
 {
     {
@@ -432,7 +443,16 @@ void Port::startVideo(std::string const& session, TtmPort const& config)
         return;
     }
     auto video = std::make_unique<FeedVideo>(ctx_.env, config.id, [this, channel] { return ctx_.videoFlow(channel); });
-    video->start({transport.value->ip, transport.value->port, transport.value->payloadType, transport.value->ssrc});
+    {
+        std::lock_guard const lock(mu_);
+        if (ctx_.stopping.load())
+        {
+            return; // the session is deleted next
+        }
+        video->start({transport.value->ip, transport.value->port, transport.value->payloadType, transport.value->ssrc});
+        video_ = std::move(video);
+        videoChannel_ = channel;
+    }
     // The producer starts paused: resume it once RTP flows (the transport learns our address from
     // the first packets, comedia).
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -442,8 +462,6 @@ void Port::startVideo(std::string const& session, TtmPort const& config)
         log::warn("feed_video_resume_failed", {{"port", config.id}, {"status", std::to_string(resumed.status)}, {"error", resumed.error}});
     }
     std::lock_guard const lock(mu_);
-    video_ = std::move(video);
-    videoChannel_ = channel;
     videoActive_ = resumed.ok();
     log::info("feed_video", {{"port", config.id}, {"channel", std::to_string(channel)}});
 }
@@ -456,6 +474,10 @@ void Port::restartVideo(std::string const& session)
     TtmPort config;
     {
         std::lock_guard const lock(mu_);
+        if (video_)
+        {
+            video_->stop();
+        }
         video = std::move(video_);
         videoActive_ = false;
         videoChannel_ = 0;
@@ -463,7 +485,6 @@ void Port::restartVideo(std::string const& session)
     }
     if (video)
     {
-        video->stop();
         ctx_.api->deleteVideo(session);
         log::info("feed_video_stopped", {{"port", config.id}});
     }
@@ -475,12 +496,12 @@ void Port::teardown(bool deleteSession, std::string const& reason)
     std::unique_ptr<FeedVideo> video;
     {
         std::lock_guard const lock(mu_);
+        if (video_)
+        {
+            video_->stop();
+        }
         video = std::move(video_);
         videoActive_ = false;
-    }
-    if (video)
-    {
-        video->stop();
     }
     std::string session;
     {

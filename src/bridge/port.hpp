@@ -46,6 +46,8 @@ struct BridgeContext
     std::function<std::pair<std::string, std::string>(int)> videoFlow;
     // F11: true when channel n is set to pause the producer while its MXL input is missing.
     std::function<bool(int)> pauseWithoutInput;
+    // The bridge is stopping: no feed video starts any more.
+    std::atomic<bool> stopping{false};
 };
 
 enum class RestTalk
@@ -99,6 +101,8 @@ public:
     void start();
     // Stops the thread; with `closeSession` the session is deleted in TalkToMe first.
     void stop(bool closeSession);
+    // Shutdown, first step: ends the feed video and releases its MXL reader; TalkToMe is not asked.
+    void stopVideo();
     // New levels, tone, trigger or targets for the same port and devices.
     void update(TtmPort const& config);
     // The bridge's own talk call (F7). False for a feed port.

@@ -74,8 +74,15 @@ for n in 1 2; do
   U=$(ttm POST /users "{\"name\":\"user$n\",\"password\":\"user-pw-$n\"}" | json 'd["id"]')
   ttm PUT "/users/$U/bridge-endpoint" "{\"enabled\":true,\"bridgeDevice\":\"$(status 'd["bridge_id"]')\",\"inputDevice\":\"mxl:$n:in\",\"inputLeftChannel\":1,\"inputRightChannel\":2,\"outputDevice\":\"mxl:$n:out\",\"outputLeftChannel\":1,\"outputRightChannel\":2,\"triggerMode\":\"external\",\"triggerTargets\":[]}" >/dev/null
 done
-for _ in $(seq 60); do [ "$(status 'sum(p["sessions_created"] > 0 for p in d["ports"])')" = 2 ] && break; sleep 0.5; done
-[ "$(status 'sum(p["sessions_created"] > 0 for p in d["ports"])')" = 2 ] || fail "the two ports have no sessions"
+# A feed with video: its MXL reader has to be closed before the node goes.
+FEED=$(ttm POST /feeds '{"name":"pgm","password":"pgm-feed-pw-1"}' | json 'd["id"]')
+ttm PUT "/admin/feeds/$FEED/feed-video" '{"allowFeedVideo":true}' >/dev/null
+ttm PUT "/feeds/$FEED/bridge-endpoint" "{\"enabled\":true,\"bridgeDevice\":\"$(status 'd["bridge_id"]')\",\"inputDevice\":\"mxl:1:in\",\"inputLeftChannel\":1,\"inputRightChannel\":2,\"videoSource\":\"$(status 'd["channels"][0]["video_source_id"]')\"}" >/dev/null
+for _ in $(seq 60); do [ "$(status 'sum(p["sessions_created"] > 0 for p in d["ports"])')" = 3 ] && break; sleep 0.5; done
+[ "$(status 'sum(p["sessions_created"] > 0 for p in d["ports"])')" = 3 ] || fail "the three ports have no sessions"
+FRAMES='sum(p.get("video", {}).get("slate_frames", 0) > 0 for p in d["ports"])'
+for _ in $(seq 20); do [ "$(status "$FRAMES")" = 1 ] && break; sleep 0.5; done
+[ "$(status "$FRAMES")" = 1 ] || fail "the feed sends no video"
 docker pause "$TTM" >/dev/null
 docker kill -s TERM "$BRIDGE" >/dev/null
 STATUS=$($CURL -s -m 3 -o /dev/null -w '%{http_code}' -X PUT -d '{}' "http://127.0.0.1:$WEB_HOST/api/v1/settings" || true)
@@ -84,6 +91,8 @@ docker stop -t 20 "$BRIDGE" >/dev/null
 docker unpause "$TTM" >/dev/null
 CODE=$(docker inspect -f '{{.State.ExitCode}}' "$BRIDGE")
 [ "$CODE" = 143 ] || fail "TalkToMe silent: exit code $CODE, expected 143"
+ORDER=$(docker logs "$BRIDGE" 2>&1 | grep -oE '"event":"(feed_video_released|nmos_deregister)"' | tail -2 | cut -d'"' -f4 | xargs)
+[ "$ORDER" = "feed_video_released nmos_deregister" ] || fail "the feed video was not released before the NMOS DELETE: $ORDER"
 STATUS=$($CURL -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$QUERY_HOST/x-nmos/query/v1.3/nodes/$NODE")
 [ "$STATUS" = 404 ] || fail "TalkToMe silent: node still registered after SIGTERM ($STATUS)"
 LEFT=$(docker run --rm --user 1000:1000 --entrypoint /bin/sh -v "$VOL:/mxl" "$IMAGE" -c 'ls -A /mxl')
