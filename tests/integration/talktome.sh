@@ -7,8 +7,8 @@ set -euo pipefail
 IMAGE=${1:?bridge image}
 cd "$(dirname "$0")"
 . ./lib.sh
-BRIDGE=ttb-it-bridge
-TTM=ttb-it-talktome
+BRIDGE=$PREFIX-it-bridge
+TTM=$PREFIX-it-talktome
 cleanup() {
   local code=$?
   if [ "$code" -ne 0 ]; then

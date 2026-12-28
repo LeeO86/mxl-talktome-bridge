@@ -30,6 +30,9 @@ struct MediaEngine::Channel
     MxlAudioReader reader;
     std::string openedDomain;
     std::string openedFlow;
+    std::string openedPath;
+    std::int64_t lastSearchMs = 0; // last signal or last look for a live flow in another domain
+    bool searching = false;        // a Search of this channel is under way
     std::vector<float> input; // this tick's talk input, stereo, kBlock frames
     bool inputValid = false;
     std::vector<float> output; // this tick's return, stereo
@@ -96,6 +99,7 @@ MediaEngine::~MediaEngine()
 void MediaEngine::start()
 {
     running_.store(true);
+    searchThread_ = std::thread([this] { searchLoop(); });
     thread_ = std::thread([this] { run(); });
 }
 
@@ -105,6 +109,14 @@ void MediaEngine::stop()
     if (thread_.joinable())
     {
         thread_.join();
+    }
+    if (searchThread_.joinable())
+    {
+        {
+            std::lock_guard const lock(searchMu_);
+        }
+        searchCv_.notify_all();
+        searchThread_.join();
     }
     // Release the readers and writers (SPECIFICATION.md §11.4, first shutdown step).
     // The channels themselves stay: the API may still read their counters.
@@ -163,16 +175,60 @@ ChannelStats const* MediaEngine::channelStats(int number) const
 void MediaEngine::openInputs()
 {
     auto const now = nowMs();
-    if (now - lastOpenMs_ < 200)
+    std::vector<Search> found;
+    std::vector<Search> searches;
+    {
+        std::lock_guard const lock(searchMu_);
+        found.swap(found_);
+    }
+    bool const due = now - lastOpenMs_ >= 200;
+    if (!due && found.empty())
     {
         return;
     }
-    lastOpenMs_ = now;
+    if (due)
+    {
+        lastOpenMs_ = now;
+    }
     for (auto& c : channels_)
     {
+        std::string path; // where the look-up found the flow
+        for (auto const& search : found)
+        {
+            if (search.channel == c->flows.number)
+            {
+                c->searching = false;
+                if (search.domainId == c->flows.audioDomainId && search.flowId == c->flows.audioFlowId)
+                {
+                    path = search.path;
+                }
+            }
+        }
+        auto const startSearch = [&](std::string const& current) {
+            if (due && !c->searching)
+            {
+                c->searching = true;
+                c->lastSearchMs = now;
+                searches.push_back({c->flows.number, c->flows.audioDomainId, c->flows.audioFlowId, current, {}});
+            }
+        };
         bool const wanted = !c->flows.audioFlowId.empty();
         bool const same = c->openedDomain == c->flows.audioDomainId && c->openedFlow == c->flows.audioFlowId;
-        if (c->reader.isOpen() && (!wanted || !same || c->reader.replaced()))
+        bool moved = false;
+        if (c->inputValid)
+        {
+            c->lastSearchMs = now;
+        }
+        else if (wanted && same && c->reader.isOpen() && now - c->lastSearchMs >= 1000)
+        {
+            // No signal: the live flow can be in another domain with the same id now.
+            startSearch(c->openedPath);
+        }
+        if (!c->inputValid && !path.empty())
+        {
+            moved = path != c->openedPath;
+        }
+        if (c->reader.isOpen() && (!wanted || !same || moved || c->reader.replaced()))
         {
             c->reader.close();
             c->openedDomain.clear();
@@ -183,30 +239,12 @@ void MediaEngine::openInputs()
             c->stats.inputOpen.store(c->reader.isOpen());
             continue;
         }
-        // The flow's domain: the activation's domain id, else the scan root's domains in turn.
-        std::vector<std::string> paths;
-        if (!c->flows.audioDomainId.empty())
+        if (path.empty())
         {
-            auto const path = resolveDomainPath(env_.mxlDomainScanPath, c->flows.audioDomainId);
-            if (!path.empty())
-            {
-                paths.push_back(path);
-            }
+            startSearch({});
         }
         else
         {
-            for (auto const& d : scanDomains(env_.mxlDomainScanPath))
-            {
-                paths.push_back(d.path);
-            }
-        }
-        for (auto const& path : paths)
-        {
-            FlowFileId file;
-            if (!flowFileId(path, c->flows.audioFlowId, &file))
-            {
-                continue;
-            }
             auto& domain = inputDomains_[path];
             if (!domain)
             {
@@ -217,19 +255,45 @@ void MediaEngine::openInputs()
                 catch (std::exception const& ex)
                 {
                     log::warn("mxl_domain_open_failed", {{"path", path}, {"error", ex.what()}});
-                    inputDomains_.erase(path);
-                    continue;
                 }
             }
-            if (c->reader.open(*domain, c->flows.audioFlowId))
+            if (domain && c->reader.open(*domain, c->flows.audioFlowId))
             {
                 c->openedDomain = c->flows.audioDomainId;
                 c->openedFlow = c->flows.audioFlowId;
+                c->openedPath = path;
+                c->lastSearchMs = now;
                 log::info("talk_input_open", {{"channel", std::to_string(c->flows.number)}, {"flow", c->flows.audioFlowId}, {"channels", std::to_string(c->reader.channels())}});
-                break;
             }
         }
         c->stats.inputOpen.store(c->reader.isOpen());
+    }
+    if (!searches.empty())
+    {
+        {
+            std::lock_guard const lock(searchMu_);
+            searches_.insert(searches_.end(), searches.begin(), searches.end());
+        }
+        searchCv_.notify_all();
+    }
+}
+
+void MediaEngine::searchLoop()
+{
+    std::unique_lock lock(searchMu_);
+    while (running_.load())
+    {
+        if (searches_.empty())
+        {
+            searchCv_.wait(lock);
+            continue;
+        }
+        auto search = std::move(searches_.front());
+        searches_.erase(searches_.begin());
+        lock.unlock();
+        search.path = findFlowDomain(env_.mxlDomainScanPath, search.domainId, search.flowId, search.current);
+        lock.lock();
+        found_.push_back(std::move(search));
     }
 }
 

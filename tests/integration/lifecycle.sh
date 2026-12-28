@@ -6,10 +6,10 @@ set -euo pipefail
 IMAGE=${1:?bridge image}
 cd "$(dirname "$0")"
 . ./lib.sh
-REG=ttb-lc-registry
-TTM=ttb-lc-talktome
-BRIDGE=ttb-lc-bridge
-VOL=ttb-lc-mxl
+REG=$PREFIX-lc-registry
+TTM=$PREFIX-lc-talktome
+BRIDGE=$PREFIX-lc-bridge
+VOL=$PREFIX-lc-mxl
 REG_IP=172.30.77.20
 BRIDGE_IP=172.30.77.30
 QUERY_HOST=${QUERY_HOST:-13211}
