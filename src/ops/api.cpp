@@ -5,6 +5,7 @@
 #include "nmos/node.hpp"
 #include "util/jsonutil.hpp"
 #include "util/logging.hpp"
+#include "util/net.hpp"
 #include "version.hpp"
 
 #include <algorithm>
@@ -98,8 +99,8 @@ bool applySettingsDocument(SettingsStore& store, std::string const& body, int ch
         error);
 }
 
-Api::Api(EnvConfig const& env, std::string environmentJson, Bridge& bridge, NmosNode& nmos, SettingsStore& store, std::function<bool()> mxlReady)
-    : env_(env), environment_(std::move(environmentJson)), bridge_(bridge), nmos_(nmos), store_(store), mxlReady_(std::move(mxlReady))
+Api::Api(EnvConfig const& env, std::string environmentJson, Bridge& bridge, NmosNode& nmos, SettingsStore& store)
+    : env_(env), environment_(std::move(environmentJson)), bridge_(bridge), nmos_(nmos), store_(store)
 {
 }
 
@@ -112,23 +113,33 @@ HttpResponse Api::handle(HttpRequest const& r)
     }
     if (path == "/readyz")
     {
-        // Ready: announced, every assigned port has a session, the node is registered (§11.4).
-        bool const announced = bridge_.announced();
-        bool const ports = bridge_.portsReady();
-        bool const registered = nmos_.registered();
-        bool const mxl = mxlReady_();
+        // Ready: the return flows exist and the node was registered once (§11.4). TalkToMe and a
+        // registry that is lost later are only shown: they must not take the web UI away.
+        bool const mxl = bridge_.flowsReady();
+        bool const ready = mxl && nmos_.wasRegistered();
         picojson::object o;
-        o["announced"] = picojson::value(announced);
-        o["ports_ready"] = picojson::value(ports);
-        o["nmos_registered"] = picojson::value(registered);
+        o["announced"] = picojson::value(bridge_.announced());
+        o["talktome_reachable"] = picojson::value(bridge_.reachable());
+        o["ports_ready"] = picojson::value(bridge_.portsReady());
+        o["nmos_registered"] = picojson::value(nmos_.registered());
         o["mxl"] = picojson::value(mxl);
-        bool const ready = announced && ports && registered && mxl;
+        o["timing_trusted"] = picojson::value(taiOffsetSeconds() == kTaiUtcOffsetS);
+        if (!ready)
+        {
+            o["reason"] = picojson::value(std::string(mxl ? "the NMOS node is not registered yet" : "the MXL return flows do not exist yet"));
+        }
         return jsonResponse(ready ? 200 : 503, picojson::value(o).serialize());
     }
     if (path == "/metrics")
     {
         auto body = bridge_.metricsText();
         body += "# TYPE mxl_talktome_bridge_build_info gauge\nmxl_talktome_bridge_build_info{version=\"" + std::string(kVersion) + "\"} 1\n";
+        body += "# HELP mxl_talktome_bridge_nmos_registered 1 while the registry lists the node (or none is configured).\n"
+                "# TYPE mxl_talktome_bridge_nmos_registered gauge\nmxl_talktome_bridge_nmos_registered " +
+                std::string(nmos_.registered() ? "1" : "0") + "\n";
+        body += "# HELP mxl_talktome_bridge_timing_trusted 1 when the host's TAI offset is right.\n"
+                "# TYPE mxl_talktome_bridge_timing_trusted gauge\nmxl_talktome_bridge_timing_trusted " +
+                std::string(taiOffsetSeconds() == kTaiUtcOffsetS ? "1" : "0") + "\n";
         return text(200, body, "text/plain; version=0.0.4; charset=utf-8");
     }
     if (path == "/" || path == "/index.html")

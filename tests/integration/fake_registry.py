@@ -80,7 +80,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200 if existed else 201, json.dumps(data).encode())
             return
         if "/health/" in path:
-            self._send(200, b"{}")
+            # IS-04: an unknown node gets 404, so that it registers again.
+            with LOCK:
+                known = "node:" + path.rstrip("/").split("/")[-1] in RESOURCES
+            self._send(200 if known else 404, b"{}")
             return
         self._send(200, body or b"{}")
 

@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Readiness and NMOS state: /readyz without TalkToMe, before and after the registry, registry lost
+and back empty; IS-04 and IS-05 agree, label changes, and the same state after a kill.
+
+  tests/integration/nmos_state.py <bridge image>
+
+Needs docker only (a fake registry, no TalkToMe). Environment as in lib.sh: CURL, PREFIX, SUBNET (a
+/24), WEB_HOST, NMOS_HOST, QUERY_HOST, PY_IMAGE.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+
+IMAGE = sys.argv[1]
+ENV = os.environ.get
+CURL, PREFIX = ENV("CURL", "curl"), ENV("PREFIX", "ttb")
+NET, REG, BRIDGE, VOL = (f"{PREFIX}-ns-{n}" for n in ("net", "registry", "bridge", "config"))
+SUBNET = ENV("SUBNET", "172.30.77.0/24")
+REG_IP, TTM_IP = (SUBNET.replace("0/24", n) for n in ("20", "10"))
+WEB, NMOS, QUERY = (f"http://127.0.0.1:{ENV(k, d)}" for k, d in (("WEB_HOST", "18210"), ("NMOS_HOST", "13310"), ("QUERY_HOST", "13211")))
+DOMAIN = "10101010-0000-4000-8000-000000000010"
+FLOW = "aaaaaaaa-0000-4000-8000-000000000001"
+SENDER = "cccccccc-0000-4000-8000-000000000001"
+failed = []
+
+
+def docker(*args, check=True):
+    return subprocess.run(["docker", *args], check=check, capture_output=True, text=True).stdout.strip()
+
+
+def http(url, method="GET", body=None):
+    """Status code (0 = no answer) and the JSON body (or text)."""
+    args = [CURL, "-s", "-m", "4", "-X", method, "-w", "\n%{http_code}"]
+    if body is not None:
+        args += ["-H", "Content-Type: application/json", "-d", json.dumps(body)]
+    text, _, code = subprocess.run([*args, url], capture_output=True, text=True).stdout.rpartition("\n")
+    try:
+        return int(code), json.loads(text)
+    except ValueError:
+        return int(code or 0), text
+
+
+def wait(test, seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if test():
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def check(ok, what, seen=""):
+    print(f"{'ok  ' if ok else 'FAIL'} {what}{'' if ok else f': {seen}'}", flush=True)
+    if not ok:
+        failed.append(what)
+
+
+def node(kind, rid):
+    return http(f"{NMOS}/x-nmos/node/v1.3/{kind}/{rid}")[1]
+
+
+def connection(kind, rid, endpoint, body=None):
+    return http(f"{NMOS}/x-nmos/connection/v1.2/single/{kind}/{rid}/{endpoint}", "PATCH" if body else "GET", body)
+
+
+def metric(name):
+    lines = http(WEB + "/metrics")[1].splitlines()
+    return next((line.split()[-1] for line in lines if line.startswith("mxl_talktome_bridge_" + name + " ")), None)
+
+
+def cleanup():
+    docker("rm", "-f", BRIDGE, REG, check=False)
+    docker("volume", "rm", VOL, check=False)
+    docker("network", "rm", NET, check=False)
+
+
+def start_registry():
+    here = os.path.dirname(os.path.abspath(__file__))
+    docker("rm", "-f", REG, check=False)
+    docker("run", "-d", "--name", REG, "--network", NET, "--ip", REG_IP, "--user", "1000:1000", "-p", f"127.0.0.1:{QUERY.rsplit(':', 1)[1]}:3211",
+           "-v", f"{here}/fake_registry.py:/fake_registry.py:ro", ENV("PY_IMAGE", "python:3.12-slim"), "python3", "-I", "/fake_registry.py", "3210", "3211")
+
+
+def main():
+    docker("network", "create", "--subnet", SUBNET, NET)
+    docker("volume", "create", VOL)
+    # Nobody listens on TALKTOME_URL. The volume takes the owner of the image's /config.
+    docker("run", "-d", "--name", BRIDGE, "--network", NET, "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
+           "--tmpfs", "/Volumes/mxl:uid=1000,gid=1000", "-v", f"{VOL}:/config",
+           "-p", f"127.0.0.1:{WEB.rsplit(':', 1)[1]}:8210", "-p", f"127.0.0.1:{NMOS.rsplit(':', 1)[1]}:3310",
+           "-e", "NMOS_HOST_ADDRESS=192.0.2.5", "-e", "NMOS_SEED=state-test", "-e", 'NMOS_TAGS={"urn:x-example:production":["demo"]}', "-e", "CHANNELS=2",
+           "-e", f"NMOS_REGISTRY_ADDRESS={REG_IP}", "-e", "NMOS_REGISTRY_PORT=3210", "-e", f"TALKTOME_URL=http://{TTM_IP}:8443", "-e", "TALKTOME_API_KEY=x", IMAGE)
+
+    print("- readiness")
+    wait(lambda: http(WEB + "/livez")[0] == 200, 10)
+    code, body = http(WEB + "/readyz")
+    check(code == 503 and body.get("nmos_registered") is False and "NMOS" in str(body.get("reason")), "503 with the reason before the first registration", (code, body))
+    start_registry()
+    check(wait(lambda: http(WEB + "/readyz")[0] == 200, 20), "200 after the registration, without TalkToMe", http(WEB + "/readyz"))
+    body = http(WEB + "/readyz")[1]
+    check(body.get("nmos_registered") is True and body.get("announced") is False, "the body shows the registry and TalkToMe", body)
+    check(metric("nmos_registered") == "1" and metric("talktome_reachable") == "0", "the metrics show both", (metric("nmos_registered"), metric("talktome_reachable")))
+
+    info = http(WEB + "/api/v1/nmos")[1]
+    ids = {(r["what"], r["channel"]): r["id"] for r in info["resources"]}
+    audio, video, sender = ids["talk audio", 1], ids["feed video", 1], ids["return audio", 1]
+
+    print("- IS-04 and IS-05")
+    for what, item in (("node", http(NMOS + "/x-nmos/node/v1.3/self")[1]), ("device", node("devices", info["device_id"]))):
+        check(item["tags"].get("urn:x-example:production") == ["demo"], f"NMOS_TAGS on the {what}", item["tags"])
+    domain_label = json.loads(docker("exec", BRIDGE, "cat", f"/Volumes/mxl/{info['domain_id']}/domain_def.json"))["label"]
+    check(domain_label == "mxl-talktome-bridge", "label of the own MXL domain", domain_label)
+
+    def sender_ok():
+        active = connection("senders", sender, "active")[1]
+        leg = active["transport_params"][0]
+        want = (True, info["domain_id"], ids["return audio flow", 1], True)
+        seen = (active["master_enable"], leg["mxl_domain_id"], leg["mxl_flow_id"], node("senders", sender)["subscription"]["active"])
+        return seen == want, seen
+
+    check(*((lambda r: (r[0], "return sender active in both", r[1]))(sender_ok())))
+    connection("senders", sender, "staged", {"master_enable": True, "activation": {"mode": "activate_immediate"},
+                                             "transport_params": [{"mxl_domain_id": "auto", "mxl_flow_id": "auto"}]})
+    check(*((lambda r: (r[0], "the same after a PATCH with auto", r[1]))(sender_ok())))
+
+    params = {"mxl_domain_id": DOMAIN, "mxl_flow_id": FLOW}
+    connection("receivers", audio, "staged", {"master_enable": True, "sender_id": SENDER, "activation": {"mode": "activate_immediate"}, "transport_params": [params]})
+    connection("receivers", video, "staged", {"master_enable": True, "activation": {"mode": "activate_immediate"}, "transport_params": [params]})
+
+    def receivers(when):
+        for what, rid, sid in (("with a sender id", audio, SENDER), ("without a sender id", video, None)):
+            active = connection("receivers", rid, "active")[1]
+            staged = connection("receivers", rid, "staged")[1]
+            sub = node("receivers", rid)["subscription"]
+            seen = (active["master_enable"], active["sender_id"], active["transport_params"][0], sub)
+            check(seen == (True, sid, params, {"active": True, "sender_id": sid}), f"receiver {what} agrees {when}", seen)
+            check(staged["transport_params"][0] == params, f"receiver {what}: staged {when}", staged["transport_params"][0])
+
+    receivers("after a PATCH")
+
+    http(WEB + "/api/v1/settings", "PUT", {"channels": [{"number": 1, "label": "IFB 1"}]})
+    want = "IFB 1 to TalkToMe (audio)"
+    check(wait(lambda: node("receivers", audio)["label"] == want, 2), "a new channel label reaches the node", node("receivers", audio)["label"])
+    check(wait(lambda: http(f"{QUERY}/x-nmos/query/v1.3/receivers/{audio}")[1].get("label") == want, 3), "and the registry")
+    check(node("receivers", audio)["tags"]["urn:x-nmos:tag:grouphint/v1.0"] == ["IFB 1:Talk"], "with its group hint", node("receivers", audio)["tags"])
+
+    print("- killed and started again")
+    docker("kill", "-s", "KILL", BRIDGE)
+    docker("start", BRIDGE)
+    wait(lambda: http(WEB + "/readyz")[0] == 200, 20)
+    again = {(r["what"], r["channel"]): r["id"] for r in http(WEB + "/api/v1/nmos")[1]["resources"]}
+    check(again == ids, "all ids are the same")
+    receivers("after a kill")
+
+    print("- registry lost and back")
+    docker("rm", "-f", REG)
+    check(wait(lambda: metric("nmos_registered") == "0", 10), "the metric shows the lost registry", metric("nmos_registered"))
+    code, body = http(WEB + "/readyz")
+    check(code == 200 and body.get("nmos_registered") is False, "/readyz stays 200 and shows it", (code, body))
+    start_registry()
+    check(wait(lambda: metric("nmos_registered") == "1", 30), "registered again in an empty registry", metric("nmos_registered"))
+
+
+cleanup()
+try:
+    main()
+finally:
+    if failed or sys.exc_info()[0]:
+        print(subprocess.run(["docker", "logs", "--tail", "20", BRIDGE], capture_output=True, text=True).stderr)
+    cleanup()
+print(f"{len(failed)} failed" if failed else "PASS")
+sys.exit(1 if failed else 0)

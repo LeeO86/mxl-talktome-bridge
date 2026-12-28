@@ -8,7 +8,10 @@
 #include <fstream>
 #include <sstream>
 
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace ttb
 {
@@ -33,6 +36,32 @@ void writeText(std::filesystem::path const& path, std::string const& text)
     {
         out << text;
     }
+}
+
+// True when a process has a flow of this domain open for writing: MXL writers hold a shared lock
+// on the flow's data file, readers none (mxlGarbageCollectFlows tests the same way).
+bool hasActiveWriter(std::string const& path)
+{
+    std::error_code ec;
+    for (auto const& entry : std::filesystem::directory_iterator(path, ec))
+    {
+        if (entry.path().extension() != ".mxl-flow")
+        {
+            continue;
+        }
+        int const fd = ::open((entry.path() / "data").c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0)
+        {
+            continue;
+        }
+        bool const active = ::flock(fd, LOCK_EX | LOCK_NB) != 0;
+        ::close(fd);
+        if (active)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 } // namespace
 
@@ -66,7 +95,7 @@ bool ensureOutputDomain(std::string const& path, std::string const& id, std::int
     else
     {
         // BCP-007-03 requires id, label, description and tags.
-        writeText(def, std::string("{\"id\":\"") + id + "\",\"label\":\"mxl-srt-gateway\",\"description\":\"Output domain of mxl-srt-gateway\",\"tags\":{}}\n");
+        writeText(def, std::string("{\"id\":\"") + id + "\",\"label\":\"mxl-talktome-bridge\",\"description\":\"Output domain of mxl-talktome-bridge\",\"tags\":{}}\n");
     }
     auto const options = std::filesystem::path(path) / "options.json";
     if (!std::filesystem::exists(options))
@@ -82,18 +111,30 @@ bool removeOwnDomain(std::string const& path, std::string const& id)
     {
         return false;
     }
-    auto const def = std::filesystem::path(path) / "domain_def.json";
-    if (std::filesystem::exists(def))
+    std::string parseError;
+    auto const existing = json::fieldString(json::parse(readText(std::filesystem::path(path) / "domain_def.json"), &parseError), "id", "");
+    if (existing != id)
     {
-        std::string parseError;
-        auto const existing = json::fieldString(json::parse(readText(def), &parseError), "id", "");
-        if (existing != id)
+        log::error("mxl_domain_cleanup_refused", {{"path", path}, {"existing", existing}, {"wanted", id}});
+        return false;
+    }
+    std::error_code ec;
+    // Another domain inside: the path is the MXL root or a parent of it, not only our domain.
+    for (auto const& entry : std::filesystem::directory_iterator(path, ec))
+    {
+        if (std::filesystem::exists(entry.path() / "domain_def.json", ec))
         {
-            log::error("mxl_domain_cleanup_refused", {{"path", path}, {"existing", existing}, {"wanted", id}});
+            log::error("mxl_domain_cleanup_refused", {{"path", path}, {"contains", entry.path().string()}});
             return false;
         }
     }
-    std::error_code ec;
+    if (hasActiveWriter(path))
+    {
+        // The own writers are released: another instance with the same settings (the replacement
+        // that started before this one ended) writes here.
+        log::warn("domain_cleanup_skipped", {{"path", path}, {"reason", "another process writes a flow in it"}});
+        return false;
+    }
     std::filesystem::remove_all(path, ec);
     if (ec)
     {

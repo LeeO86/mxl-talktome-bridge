@@ -17,7 +17,7 @@ struct EnvConfig;
 class Api
 {
 public:
-    Api(EnvConfig const& env, std::string environmentJson, Bridge& bridge, NmosNode& nmos, SettingsStore& store, std::function<bool()> mxlReady);
+    Api(EnvConfig const& env, std::string environmentJson, Bridge& bridge, NmosNode& nmos, SettingsStore& store);
     HttpResponse handle(HttpRequest const& request);
     // The web UI page (the embedded Vue build); without one, / answers with a short note.
     void setIndex(std::string html) { index_ = std::move(html); }
@@ -31,7 +31,6 @@ private:
     Bridge& bridge_;
     NmosNode& nmos_;
     SettingsStore& store_;
-    std::function<bool()> mxlReady_;
     std::string index_;
 };
 

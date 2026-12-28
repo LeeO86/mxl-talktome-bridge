@@ -1,6 +1,13 @@
 #include "config/config.hpp"
+#include "config/store.hpp"
 
 #include <doctest/doctest.h>
+
+#include <fstream>
+#include <iterator>
+
+#include <sys/stat.h>
+#include <unistd.h>
 
 using namespace ttb;
 
@@ -86,4 +93,45 @@ TEST_CASE("channel count follows CHANNELS")
     CHECK(s.channels[0].label == "A");
     CHECK(s.channels[1].number == 2);
     CHECK(s.channels[1].label.empty());
+}
+
+TEST_CASE("bridge.json: the sender ids of the connections are kept")
+{
+    BridgeSettings s;
+    s.channels.emplace_back();
+    s.channels[0].number = 1;
+    s.channels[0].audioSenderId = "a-sender";
+    s.channels[0].videoSenderId = "v-sender";
+    ConfigError error;
+    auto const back = parseSettings(settingsJson(s), 1, error);
+    CHECK(error.empty());
+    CHECK(back.channels.at(0).audioSenderId == "a-sender");
+    CHECK(back.channels.at(0).videoSenderId == "v-sender");
+}
+
+TEST_CASE("settings store: a failed save keeps the good file, a start with a known id writes nothing")
+{
+    char dir[] = "/tmp/ttb-store-XXXXXX";
+    REQUIRE(::mkdtemp(dir) != nullptr);
+    auto const file = std::string(dir) + "/bridge.json";
+    auto const blocked = file + ".tmp";
+    auto text = [&] { std::ifstream in(file); return std::string(std::istreambuf_iterator<char>(in), {}); };
+    std::string error;
+    SettingsStore store(dir, 1);
+    REQUIRE(store.load(&error));
+    auto const good = text();
+    REQUIRE(good.find(store.get().bridgeId) != std::string::npos);
+
+    // A directory in the place of the temp file: no write can succeed.
+    REQUIRE(::mkdir(blocked.c_str(), 0755) == 0);
+    CHECK_FALSE(store.update([](BridgeSettings& s) { s.channels[0].label = "new"; }, &error));
+    CHECK_FALSE(error.empty());
+    CHECK(text() == good);
+    SettingsStore again(dir, 1);
+    CHECK(again.load(&error));
+    CHECK(again.get().bridgeId == store.get().bridgeId);
+
+    ::rmdir(blocked.c_str());
+    ::unlink(file.c_str());
+    ::rmdir(dir);
 }

@@ -22,6 +22,7 @@ public:
         bool enable = false;
         std::string domainId;
         std::string flowId;
+        std::string senderId;
     };
     using ChannelsFn = std::function<std::vector<ChannelSettings>()>;
     using ActivationFn = std::function<void(Activation const&)>;
@@ -34,8 +35,10 @@ public:
     // Removes the resources and deregisters (SPECIFICATION.md §11.4).
     void stop();
     [[nodiscard]] bool running() const;
-    // True when no registry is configured, or the Query API lists this node.
+    // True when no registry is configured, or the Query API lists this node (asked once a second).
     [[nodiscard]] bool registered() const;
+    // True once registered() was true: a registry that is lost later does not change it.
+    [[nodiscard]] bool wasRegistered() const;
     [[nodiscard]] std::string summaryJson() const;
 
 private:

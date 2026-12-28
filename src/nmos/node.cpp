@@ -52,6 +52,9 @@ struct NmosNode::Impl
     ActivationFn onActivation;
     std::atomic<bool> running{false};
     std::atomic<bool> stopRequested{false};
+    std::atomic<bool> registered{false};
+    std::atomic<bool> wasRegistered{false};
+    std::thread registryPoll;
     std::mutex mu;
     std::string error;
 #if TTB_WITH_NMOS
@@ -81,17 +84,12 @@ bool NmosNode::running() const
 
 bool NmosNode::registered() const
 {
-    auto const& env = impl_->env;
-    if (env.nmosRegistryAddress.empty())
-    {
-        return true;
-    }
-#if !TTB_WITH_NMOS
-    return false;
-#else
-    auto const path = "/x-nmos/query/v1.3/nodes/" + impl_->ids.node;
-    return httpGetStatus(env.nmosQueryAddress, env.nmosQueryPort, path, 800) == 200;
-#endif
+    return impl_->env.nmosRegistryAddress.empty() || impl_->registered.load();
+}
+
+bool NmosNode::wasRegistered() const
+{
+    return impl_->env.nmosRegistryAddress.empty() || impl_->wasRegistered.load();
 }
 
 std::string NmosNode::summaryJson() const
@@ -209,6 +207,28 @@ void NmosNode::start()
         }
     }
     impl_->stopRequested.store(false);
+    if (!impl_->env.nmosRegistryAddress.empty())
+    {
+        impl_->registryPoll = std::thread([this] {
+            auto const path = "/x-nmos/query/v1.3/nodes/" + impl_->ids.node;
+            while (!impl_->stopRequested.load())
+            {
+                bool const up = httpGetStatus(impl_->env.nmosQueryAddress, impl_->env.nmosQueryPort, path, 800) == 200;
+                if (up != impl_->registered.exchange(up))
+                {
+                    log::info("nmos_registered", {{"registered", up ? "true" : "false"}});
+                }
+                if (up)
+                {
+                    impl_->wasRegistered.store(true);
+                }
+                for (int i = 0; i < 10 && !impl_->stopRequested.load(); ++i)
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                }
+            }
+        });
+    }
     impl_->thread = std::thread([this] {
         nmos::experimental::log_model logModel;
         std::ostream errorLog(std::cerr.rdbuf());
@@ -264,14 +284,18 @@ void NmosNode::start()
                 nmos::experimental::node_implementation()
                     .on_parse_transport_file([](nmos::resource const&, nmos::resource const&, utility::string_t const&, utility::string_t const&,
                                                  slog::base_gate&) -> web::json::value { throw std::runtime_error("MXL does not use a transport file"); })
-                    .on_resolve_auto([this](nmos::resource const&, nmos::resource const&, web::json::value& params) {
+                    .on_resolve_auto([this](nmos::resource const&, nmos::resource const& connection, web::json::value& params) {
                         if (!params.is_array() || params.size() == 0)
                         {
                             return;
                         }
                         auto& leg = params.at(0);
                         nmos::details::resolve_auto(leg, U("mxl_domain_id"), [this] { return web::json::value::string(us(impl_->outputDomainId)); });
-                        nmos::details::resolve_auto(leg, U("mxl_flow_id"), [] { return web::json::value::null(); });
+                        // A sender has one flow, named by its constraints; a receiver has none to choose.
+                        nmos::details::resolve_auto(leg, U("mxl_flow_id"), [&] {
+                            return connection.type == nmos::types::sender ? connection.data.at(U("constraints")).at(0).at(U("mxl_flow_id")).at(U("enum")).at(0)
+                                                                          : web::json::value::null();
+                        });
                     })
                     .on_set_transportfile([](nmos::resource const&, nmos::resource const&, web::json::value& transportFile) { transportFile = web::json::value::null(); })
                     .on_connection_activated([this](nmos::resource const&, nmos::resource const& connection) {
@@ -283,6 +307,10 @@ void NmosNode::start()
                         auto const& active = connection.data.at(U("active"));
                         Activation a;
                         a.enable = active.has_field(U("master_enable")) && active.at(U("master_enable")).is_boolean() && active.at(U("master_enable")).as_bool();
+                        if (active.has_field(U("sender_id")) && active.at(U("sender_id")).is_string())
+                        {
+                            a.senderId = su(active.at(U("sender_id")).as_string());
+                        }
                         if (active.has_field(U("transport_params")) && active.at(U("transport_params")).is_array() && active.at(U("transport_params")).size() > 0)
                         {
                             auto const& params = active.at(U("transport_params")).at(0);
@@ -328,9 +356,27 @@ void NmosNode::start()
                 nmos::insert_resource(nodeModel.node_resources, std::move(device));
 
                 auto ensure = [&](nmos::resources& resources, nmos::resource&& resource) {
-                    if (nmos::find_resource(resources, resource.id) == resources.end())
+                    auto const existing = nmos::find_resource(resources, resource.id);
+                    if (existing == resources.end())
                     {
                         nmos::insert_resource(resources, std::move(resource));
+                    }
+                    else if (resource.data.has_field(U("label")) && existing->data.at(U("label")) != resource.data.at(U("label")))
+                    {
+                        // The channel has a new label (the group hint uses it too).
+                        nmos::modify_resource(resources, resource.id, [&](nmos::resource& r) {
+                            r.data[U("label")] = resource.data.at(U("label"));
+                            r.data[U("tags")] = resource.data.at(U("tags"));
+                            r.data[U("version")] = web::json::value::string(nmos::make_version());
+                        });
+                    }
+                };
+                // IS-04 side of the persisted activation: only used when the receiver is inserted.
+                auto subscribe = [](nmos::resource& receiver, std::string const& flowId, std::string const& senderId) {
+                    receiver.data[U("subscription")][U("active")] = web::json::value::boolean(!flowId.empty());
+                    if (!flowId.empty() && !senderId.empty())
+                    {
+                        receiver.data[U("subscription")][U("sender_id")] = web::json::value::string(us(senderId));
                     }
                 };
                 auto sync = [&] {
@@ -354,12 +400,14 @@ void NmosNode::start()
                         auto sender = nmos::make_sender(us(ids.returnSender(c.number)), us(ids.returnFlow(c.number)), nmos::transports::mxl, us(ids.device), utility::string_t{},
                             std::vector<utility::string_t>{}, nodeModel.settings);
                         sender.data[U("label")] = web::json::value::string(us(label + " TalkToMe return"));
+                        sender.data[U("subscription")][U("active")] = web::json::value::boolean(true);
                         tagGroup(sender, label, "Return");
                         ensure(nodeModel.node_resources, std::move(sender));
                         auto connection = nmos::make_connection_mxl_sender(us(ids.returnSender(c.number)), us(impl_->outputDomainId), us(ids.returnFlow(c.number)));
                         connection.data[U("active")][U("master_enable")] = web::json::value::boolean(true);
                         connection.data[U("active")][U("transport_params")][0][U("mxl_domain_id")] = web::json::value::string(us(impl_->outputDomainId));
                         connection.data[U("active")][U("transport_params")][0][U("mxl_flow_id")] = web::json::value::string(us(ids.returnFlow(c.number)));
+                        connection.data[U("staged")] = connection.data[U("active")];
                         ensure(nodeModel.connection_resources, std::move(connection));
                         senderIds.push_back(us(ids.returnSender(c.number)));
 
@@ -368,11 +416,13 @@ void NmosNode::start()
                             {nmos::media_types::audio_float32}, nodeModel.settings);
                         audio.data[U("label")] = web::json::value::string(us(label + " to TalkToMe (audio)"));
                         tagGroup(audio, label, "Talk");
+                        subscribe(audio, c.audioFlowId, c.audioSenderId);
                         ensure(nodeModel.node_resources, std::move(audio));
                         auto video = nmos::make_receiver(us(ids.videoReceiver(c.number)), us(ids.device), nmos::transports::mxl, {}, nmos::formats::video,
                             {nmos::media_types::video_v210}, nodeModel.settings);
                         video.data[U("label")] = web::json::value::string(us(label + " to TalkToMe (feed video)"));
                         tagGroup(video, label, "Feed video");
+                        subscribe(video, c.videoFlowId, c.videoSenderId);
                         ensure(nodeModel.node_resources, std::move(video));
                         for (bool const isVideo : {false, true})
                         {
@@ -384,11 +434,14 @@ void NmosNode::start()
                             connection.data[U("active")][U("master_enable")] = web::json::value::boolean(!flowId.empty());
                             if (!flowId.empty())
                             {
+                                auto const& senderId = isVideo ? c.videoSenderId : c.audioSenderId;
+                                connection.data[U("active")][U("sender_id")] = senderId.empty() ? web::json::value::null() : web::json::value::string(us(senderId));
                                 connection.data[U("active")][U("transport_params")][0][U("mxl_flow_id")] = web::json::value::string(us(flowId));
                                 if (!domainId.empty())
                                 {
                                     connection.data[U("active")][U("transport_params")][0][U("mxl_domain_id")] = web::json::value::string(us(domainId));
                                 }
+                                connection.data[U("staged")] = connection.data[U("active")];
                             }
                             ensure(nodeModel.connection_resources, std::move(connection));
                             receiverIds.push_back(us(receiverId));
@@ -480,6 +533,10 @@ void NmosNode::stop()
     if (impl_->thread.joinable())
     {
         impl_->thread.join();
+    }
+    if (impl_->registryPoll.joinable())
+    {
+        impl_->registryPoll.join();
     }
 }
 #endif

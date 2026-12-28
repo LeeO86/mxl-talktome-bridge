@@ -20,6 +20,10 @@ int httpGetStatus(std::string const& host, int port, std::string const& path, in
 int httpDelete(std::string const& host, int port, std::string const& path, int timeoutMs);
 bool ipv4InCidr(std::string_view ip, std::string_view cidr);
 std::uint64_t taiNowNs();
+// TAI - UTC in seconds (since 2017). MXL time is TAI: with another kernel offset every index is off.
+inline constexpr long kTaiUtcOffsetS = 37;
+// CLOCK_TAI - CLOCK_REALTIME of this host, in whole seconds.
+long taiOffsetSeconds();
 std::int64_t monoNowMs();
 // The wall clock (UTC) as ISO 8601 with milliseconds, e.g. 2026-01-31T12:00:00.250Z.
 std::string utcNowIso();

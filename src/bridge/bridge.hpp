@@ -42,11 +42,17 @@ public:
     ~Bridge();
 
     void start();
-    // Stops the media, closes the sessions and disconnects from TalkToMe (§11.4 steps 1–2).
+    // Stops the audio engine and releases its MXL readers and writers (§11.4 step 1).
+    void stopMedia();
+    // Closes the sessions and disconnects from TalkToMe; takes long when TalkToMe does not answer.
     void stop();
 
     [[nodiscard]] bool announced() const { return announced_.load(); }
-    // Announced and every assigned port has a session (part of /readyz).
+    // The return flows exist (part of /readyz).
+    [[nodiscard]] bool flowsReady() const { return engine_->flowsReady(); }
+    // TalkToMe answered the last announce or config call.
+    [[nodiscard]] bool reachable() const { return reachable_.load(); }
+    // Announced and every assigned port has a session (shown in /readyz).
     [[nodiscard]] bool portsReady() const;
     [[nodiscard]] std::string statusJson() const;
     [[nodiscard]] std::string metricsText() const;
@@ -90,6 +96,7 @@ private:
     std::string appVersion_;
     std::string lastError_;
     std::atomic<bool> announced_{false};
+    std::atomic<bool> reachable_{false};
     std::atomic<bool> reannounce_{true};
     std::atomic<bool> running_{false};
     std::atomic<EventsMode> mode_;

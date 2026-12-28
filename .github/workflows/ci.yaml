@@ -46,8 +46,12 @@ jobs:
         with:
           name: image
       - run: gunzip -c image.tar.gz | docker load
+      - name: Readiness, IS-04 and IS-05 state, restart, registry lost
+        run: python3 -I tests/integration/nmos_state.py mxl-talktome-bridge:ci
       - name: Start, ready, SIGTERM, deregistered, domain removed
         run: tests/integration/lifecycle.sh mxl-talktome-bridge:ci
+      - name: Two instances overlap, the domain stays
+        run: tests/integration/own_domain_overlap.sh mxl-talktome-bridge:ci
       - name: Source flows paused, deleted and replaced
         run: tests/integration/reopen.sh mxl-talktome-bridge:ci
       - name: The look-up of flows does not delay the audio (16 channels, some room for a shared runner)

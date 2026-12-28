@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 
 #include <unistd.h>
@@ -176,8 +177,14 @@ void Bridge::start()
     thread_ = std::thread([this] { run(); });
 }
 
+void Bridge::stopMedia()
+{
+    engine_->stop();
+}
+
 void Bridge::stop()
 {
+    stopMedia();
     if (!running_.exchange(false))
     {
         return;
@@ -187,9 +194,6 @@ void Bridge::stop()
     {
         thread_.join();
     }
-    // 1. Stop the media and release the MXL readers and writers.
-    engine_->stop();
-    // 2. Close the sessions and disconnect from TalkToMe.
     std::map<std::string, std::unique_ptr<Port>> ports;
     {
         std::lock_guard const lock(mu_);
@@ -333,6 +337,7 @@ bool Bridge::doAnnounce()
         return false;
     }
     auto const r = api_->announce(settings.bridgeId, env_.bridgeName, kVersion, inventory());
+    reachable_.store(r.status > 0);
     counters_.announces.fetch_add(1);
     if (!r.ok())
     {
@@ -500,6 +505,7 @@ void Bridge::run()
             {
                 lastConfig = now;
                 auto const r = api_->config(store_.get().bridgeId);
+                reachable_.store(r.status > 0);
                 if (r.ok())
                 {
                     applyConfig(*r.value);
@@ -581,6 +587,7 @@ std::string Bridge::statusJson() const
     root["bridge_name"] = picojson::value(env_.bridgeName);
     root["talktome_url"] = picojson::value(env_.talktomeUrl);
     root["announced"] = picojson::value(announced_.load());
+    root["talktome_reachable"] = picojson::value(reachable_.load());
     root["api_key_set"] = picojson::value(api_->hasApiKey());
     root["token_set"] = picojson::value(!api_->token().empty());
     root["events_mode"] = picojson::value(std::string(toName(mode_.load())));
@@ -767,11 +774,13 @@ std::string Bridge::metricsText() const
         m << "# HELP " << p << "process_resident_memory_bytes Resident memory.\n# TYPE " << p << "process_resident_memory_bytes gauge\n";
         m << p << "process_resident_memory_bytes " << resident * ::sysconf(_SC_PAGESIZE) << "\n";
         m << "# HELP " << p << "process_cpu_seconds_total CPU time (user + system).\n# TYPE " << p << "process_cpu_seconds_total counter\n";
-        m << p << "process_cpu_seconds_total " << cpu << "\n";
+        m << p << "process_cpu_seconds_total " << std::fixed << std::setprecision(2) << cpu << std::defaultfloat << std::setprecision(6) << "\n";
         m << "# TYPE " << p << "process_threads gauge\n" << p << "process_threads " << threads << "\n";
     }
     m << "# HELP " << p << "announced 1 while the bridge is announced to TalkToMe.\n# TYPE " << p << "announced gauge\n";
     m << p << "announced " << (announced_.load() ? 1 : 0) << "\n";
+    m << "# HELP " << p << "talktome_reachable 1 while TalkToMe answers the bridge's calls.\n# TYPE " << p << "talktome_reachable gauge\n";
+    m << p << "talktome_reachable " << (reachable_.load() ? 1 : 0) << "\n";
     m << "# TYPE " << p << "talktome_info gauge\n" << p << "talktome_info{version=\"" << esc(version) << "\",tested=\"" << kTestedTalkToMe << "\"} 1\n";
     m << "# HELP " << p << "talktome_untested 1 when TalkToMe is newer than the tested version.\n# TYPE " << p << "talktome_untested gauge\n";
     m << p << "talktome_untested " << (newerThanTested(version) ? 1 : 0) << "\n";

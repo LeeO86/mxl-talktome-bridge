@@ -5,6 +5,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `/readyz` is 200 as soon as the MXL return flows exist and the node was registered once since the
+  start (with a registry); before that 503 with `reason`. It no longer waits for TalkToMe, and a
+  registry lost later keeps the 200: both are in the body (`announced`, `talktome_reachable`,
+  `ports_ready`, `nmos_registered`) and in the metrics. **For a platform:** probes can use
+  `/readyz` now; whoever used it to see the state of TalkToMe has to read the body or the metrics.
+- The label of the own MXL domain is `mxl-talktome-bridge` (it was `mxl-srt-gateway` by mistake). An
+  existing `domain_def.json` is not rewritten.
+- The MXL writer option `maxCommitBatchSizeHint` is 480, the real commit size (was 2000).
+
 ### Fixed
 
 - Feed video: when the source stood still (its writer paused, or was killed and left its files), the
@@ -18,6 +29,34 @@ All notable changes to this project are documented here. The format follows
   signal: a source can move between the two, and the files of the dead flow stay on disk.
 - The look-up of a talk input's flow no longer runs on the 10 ms audio thread. With many channels whose
   source was off it delayed the audio (1.1.0: up to 20 ms with 16 channels).
+- One wrong HTTP request ended the whole bridge (exit 139): a `Content-Length` that is not a number,
+  or a very long port number in `POST /api/v1/ports/{n}/talk`. Now they get 400 and 404. Request
+  bodies above 1 MiB are refused with 400.
+- Deeply nested JSON (100 kB of `[`) ended the bridge too. More than 64 levels are refused now, in
+  requests and in everything else the bridge reads as JSON.
+- About 1000 idle connections took `/livez` and `/readyz` away, or ended the bridge when the container
+  had a process limit. Now at most 64 requests are open: a new one closes the oldest, and a client
+  that sends nothing for 5 s is closed. At most 64 web UI pages can be open at the same time.
+- Shutdown with a TalkToMe that does not answer: the bridge waited for it until the time limit, and
+  the node stayed in the registry and the own MXL domain on the disk. Now both are removed first.
+- Shutdown could end with exit 139 instead of 143, very rarely: a race in WebSocket++ (part of the
+  NMOS node) when the listener is stopped from another thread (as nmos-cpp does). The image build
+  changes the order of two lines in that library, which makes it much less likely.
+- After SIGTERM the web API refuses changes with 503; reading still works until the end.
+- IS-04 and IS-05 agree: the return sender is active in both, a PATCH with `auto` on a sender keeps
+  its flow id, and after a restart the receivers have their IS-04 subscription, sender id and staged
+  parameters again (new keys `audio_sender_id`, `video_sender_id` in `bridge.json`; an older version
+  ignores them).
+- A new channel label reaches the NMOS node and the registry at once, not only after a restart.
+- `bridge.json`: a failed sync (full volume) keeps the old file, a start with an existing file does
+  not write, and a file that cannot be read is an error instead of a new bridge id.
+- `MXL_CLEANUP_ON_EXIT` does not remove a directory that has no `domain_def.json` with the own id, or
+  that contains another MXL domain (for example an output domain set to the MXL root by mistake).
+- Two instances with the same settings that overlap for a moment (old and new pod): with
+  `MXL_CLEANUP_ON_EXIT` the one that stopped removed the MXL domain of the running one. Now the
+  domain stays while another process writes a flow in it (log `domain_cleanup_skipped`), and a
+  missing domain is made again before a flow is made.
+- `process_cpu_seconds_total` is no longer rounded to six digits.
 
 ### Added
 
@@ -25,6 +64,11 @@ All notable changes to this project are documented here. The format follows
   feed's MXL video that were not there in time or marked invalid.
 - Integration test `tick.sh`: the return flow stays in time while flows are looked up.
 - Integration test `reopen.sh`: 22 cases of paused, deleted, replaced and moved source flows.
+- Metrics `nmos_registered`, `talktome_reachable` and `timing_trusted` (the host's TAI offset is
+  37 s; a wrong one is also logged at the start).
+- `docs/contract-conformance.md`: the bridge against the media function contract.
+- CI: integration test `nmos_state.py`, and a shutdown with a silent TalkToMe in `lifecycle.sh`. The
+  release checks that the attached deploy file names the version of the tag.
 
 ## [1.1.0] - 2026-12-06
 

@@ -175,6 +175,8 @@ public:
     void setChannels(std::vector<ChannelFlows> const& channels);
     void setExcludeOwnPorts(bool exclude);
     [[nodiscard]] ChannelStats const* channelStats(int number) const;
+    // True when every channel's return flow exists (part of /readyz).
+    [[nodiscard]] bool flowsReady() const { return flowsReady_.load(); }
     [[nodiscard]] std::uint64_t ticks() const { return ticks_.load(); }
     [[nodiscard]] std::uint64_t lateTicks() const { return lateTicks_.load(); }
 
@@ -206,6 +208,7 @@ private:
     bool channelsChanged_ = false;
     std::vector<std::unique_ptr<Channel>> channels_;
     std::map<std::string, std::unique_ptr<MxlDomain>> inputDomains_;
+    std::atomic<bool> flowsReady_{false};
     std::atomic<std::uint64_t> ticks_{0};
     std::atomic<std::uint64_t> lateTicks_{0};
     std::int64_t lastOpenMs_ = 0;

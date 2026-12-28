@@ -31,7 +31,9 @@ Instructions for coding agents working on `mxl-talktome-bridge`.
 docker build --target build -f docker/Dockerfile -t ttb-build .   # compile + unit tests
 docker build -f docker/Dockerfile -t mxl-talktome-bridge:dev .     # runtime image
 tests/integration/lifecycle.sh mxl-talktome-bridge:dev             # start, ready, SIGTERM, cleanup
+tests/integration/nmos_state.py mxl-talktome-bridge:dev            # /readyz, IS-04/IS-05 state, restart
 tests/integration/talktome.sh mxl-talktome-bridge:dev              # §9 against a TalkToMe container
+tests/integration/own_domain_overlap.sh mxl-talktome-bridge:dev    # two instances with the same settings
 tests/integration/reopen.sh mxl-talktome-bridge:dev                # MXL source flows paused, deleted, replaced
 tests/integration/tick.sh mxl-talktome-bridge:dev 16               # the 10 ms audio tick while flows are looked up
 docker compose -f docker/docker-compose.demo.yaml up               # demo: TalkToMe, Prometheus, Grafana
