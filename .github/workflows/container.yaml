@@ -1,8 +1,8 @@
 name: Container
 
 # Image publishing and releases (SPECIFICATION.md §11.4): main -> nightly-dev + git-<sha7>;
-# a vX.Y.Z tag -> X.Y.Z / X.Y / X + latest, then the GitHub release with the CHANGELOG section and
-# the image digest. Tags are never moved. The pins come from the build args in docker/Dockerfile.
+# a vX.Y.Z tag -> all tests of ci.yaml, then the image X.Y.Z, then the GitHub release with the CHANGELOG
+# section and the image digest. A release tag is never moved, and there is no moving X.Y, X or latest. The pins come from the build args in docker/Dockerfile.
 on:
   push:
     branches: [main]
@@ -20,7 +20,16 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  tests:
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/ci.yaml
+    permissions:
+      contents: read
+
   build-and-push:
+    # Without a tag the tests are skipped here (they run as their own workflow).
+    needs: tests
+    if: ${{ !cancelled() && (needs.tests.result == 'success' || !startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -70,12 +79,10 @@ jobs:
           images: ${{ steps.image.outputs.name }}
           tags: |
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
             type=raw,value=nightly-dev,enable=${{ !startsWith(github.ref, 'refs/tags/') }}
             type=sha,prefix=git-,enable=${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           flavor: |
-            latest=${{ startsWith(github.ref, 'refs/tags/') }}
+            latest=false
           labels: |
             org.opencontainers.image.title=mxl-talktome-bridge
             org.opencontainers.image.description=MXL <-> TalkToMe intercom bridge (Bridge API, plain RTP/Opus, NMOS IS-04/IS-05, TSL tally)
@@ -99,7 +106,8 @@ jobs:
           cache-to: type=gha,scope=ttb,mode=max
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Named explicitly: with an own condition above, the default one would also look at skipped jobs.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.build-and-push.result == 'success' }}
     needs: build-and-push
     runs-on: ubuntu-24.04
     permissions:
@@ -130,6 +138,10 @@ jobs:
             echo "${IMAGE}:${version}"
             echo "${IMAGE}@${DIGEST}"
             echo '```'
+            echo
+            echo "MXL commit: \`$(sed -n 's/^ARG MXL_REF=//p' docker/Dockerfile | head -n 1)\`"
+            echo
+            echo "Tested before the image was built: all unit tests and all tests in \`tests/integration/\`, with TalkToMe $(sed -n 's/^ *- talktome: "\(.*\)"$/\1/p' .github/workflows/ci.yaml | sort -V | paste -sd ' '), without a GPU ([run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID))."
           } >> notes.md
           echo "${IMAGE}@${DIGEST}" > image-digest.txt
 
