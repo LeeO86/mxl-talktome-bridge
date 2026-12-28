@@ -123,7 +123,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 
 | Id | Status | Evidence |
 | --- | --- | --- |
-| MF-HLT-1 | met | `liveness.sh`: 200 without TalkToMe, inputs and registry, 503 when the audio thread is held. A feed video thread that hangs is not tested |
+| MF-HLT-1 | met | `liveness.sh`: 200 without TalkToMe, inputs and registry, 503 when the audio thread is held. `feed_video_hang.sh`: the same for a feed video thread |
 | MF-HLT-2 | met | `nmos_state.py`: 503 with reason, 200 after the registration, 200 with the registry lost. After an unclean stop an old entry in the registry also counts as registered |
 | MF-HLT-3 | met | `nmos_state.py` runs without TalkToMe |
 | MF-HLT-4 | gap | idle connections on the NMOS port: see above. On `WEB_PORT` it holds, `http_flood.py`: both answer within 3 s with 1100 idle connections and an open web UI page; at most 64 requests are open, the oldest makes room; slow WebSocket clients are closed. Not measured with a fully loaded CPU |
@@ -241,10 +241,10 @@ Class: **gateway** (intercom to and from MXL), per production.
 
 | Id | Status | Evidence |
 | --- | --- | --- |
-| MF-REL-1 | met | the workflow refuses to move `X.Y.Z`; there is no moving `X.Y`, `X` or `latest` |
+| MF-REL-1 | met | the workflow refuses to replace `X.Y.Z`, stops when it cannot tell whether it exists, and refuses other tag names; tried by hand, not on a tag yet; there is no moving `X.Y`, `X` or `latest` |
 | MF-REL-2 | met | CHANGELOG |
 | MF-REL-3 | met | `docker/Dockerfile`; `.version` comes from the release workflow |
-| MF-REL-4 | met | `container.yaml` builds the image of a tag after all tests of `ci.yaml`. This part has not run on a tag yet |
+| MF-REL-4 | met | `container.yaml` builds the image of a tag after all tests of `ci.yaml`, also in a run started by hand. This part has not run on a tag yet |
 | MF-REL-5 | met | `lifecycle.sh`, `nmos_state.py` |
 | MF-REL-6 | met | README, CHANGELOG, LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md (texts in the image), `deploy/` |
 | MF-REL-7 | met | searched by hand |
