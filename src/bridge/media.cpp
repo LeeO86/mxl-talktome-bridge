@@ -32,6 +32,7 @@ struct MediaEngine::Channel
     std::string openedFlow;
     std::string openedPath;
     std::int64_t lastSearchMs = 0; // last signal or last look for a live flow in another domain
+    bool searching = false;        // a Search of this channel is under way
     std::vector<float> input; // this tick's talk input, stereo, kBlock frames
     bool inputValid = false;
     std::vector<float> output; // this tick's return, stereo
@@ -98,6 +99,7 @@ MediaEngine::~MediaEngine()
 void MediaEngine::start()
 {
     running_.store(true);
+    searchThread_ = std::thread([this] { searchLoop(); });
     thread_ = std::thread([this] { run(); });
 }
 
@@ -107,6 +109,14 @@ void MediaEngine::stop()
     if (thread_.joinable())
     {
         thread_.join();
+    }
+    if (searchThread_.joinable())
+    {
+        {
+            std::lock_guard const lock(searchMu_);
+        }
+        searchCv_.notify_all();
+        searchThread_.join();
     }
     // Release the readers and writers (SPECIFICATION.md §11.4, first shutdown step).
     channels_.clear();
@@ -160,13 +170,43 @@ ChannelStats const* MediaEngine::channelStats(int number) const
 void MediaEngine::openInputs()
 {
     auto const now = nowMs();
-    if (now - lastOpenMs_ < 200)
+    std::vector<Search> found;
+    std::vector<Search> searches;
+    {
+        std::lock_guard const lock(searchMu_);
+        found.swap(found_);
+    }
+    bool const due = now - lastOpenMs_ >= 200;
+    if (!due && found.empty())
     {
         return;
     }
-    lastOpenMs_ = now;
+    if (due)
+    {
+        lastOpenMs_ = now;
+    }
     for (auto& c : channels_)
     {
+        std::string path; // where the look-up found the flow
+        for (auto const& search : found)
+        {
+            if (search.channel == c->flows.number)
+            {
+                c->searching = false;
+                if (search.domainId == c->flows.audioDomainId && search.flowId == c->flows.audioFlowId)
+                {
+                    path = search.path;
+                }
+            }
+        }
+        auto const startSearch = [&](std::string const& current) {
+            if (due && !c->searching)
+            {
+                c->searching = true;
+                c->lastSearchMs = now;
+                searches.push_back({c->flows.number, c->flows.audioDomainId, c->flows.audioFlowId, current, {}});
+            }
+        };
         bool const wanted = !c->flows.audioFlowId.empty();
         bool const same = c->openedDomain == c->flows.audioDomainId && c->openedFlow == c->flows.audioFlowId;
         bool moved = false;
@@ -177,8 +217,11 @@ void MediaEngine::openInputs()
         else if (wanted && same && c->reader.isOpen() && now - c->lastSearchMs >= 1000)
         {
             // No signal: the live flow can be in another domain with the same id now.
-            c->lastSearchMs = now;
-            moved = findFlowDomain(env_.mxlDomainScanPath, c->flows.audioDomainId, c->flows.audioFlowId, c->openedPath) != c->openedPath;
+            startSearch(c->openedPath);
+        }
+        if (!c->inputValid && !path.empty())
+        {
+            moved = path != c->openedPath;
         }
         if (c->reader.isOpen() && (!wanted || !same || moved || c->reader.replaced()))
         {
@@ -191,7 +234,11 @@ void MediaEngine::openInputs()
             c->stats.inputOpen.store(c->reader.isOpen());
             continue;
         }
-        if (auto const path = findFlowDomain(env_.mxlDomainScanPath, c->flows.audioDomainId, c->flows.audioFlowId); !path.empty())
+        if (path.empty())
+        {
+            startSearch({});
+        }
+        else
         {
             auto& domain = inputDomains_[path];
             if (!domain)
@@ -215,6 +262,33 @@ void MediaEngine::openInputs()
             }
         }
         c->stats.inputOpen.store(c->reader.isOpen());
+    }
+    if (!searches.empty())
+    {
+        {
+            std::lock_guard const lock(searchMu_);
+            searches_.insert(searches_.end(), searches.begin(), searches.end());
+        }
+        searchCv_.notify_all();
+    }
+}
+
+void MediaEngine::searchLoop()
+{
+    std::unique_lock lock(searchMu_);
+    while (running_.load())
+    {
+        if (searches_.empty())
+        {
+            searchCv_.wait(lock);
+            continue;
+        }
+        auto search = std::move(searches_.front());
+        searches_.erase(searches_.begin());
+        lock.unlock();
+        search.path = findFlowDomain(env_.mxlDomainScanPath, search.domainId, search.flowId, search.current);
+        lock.lock();
+        found_.push_back(std::move(search));
     }
 }
 

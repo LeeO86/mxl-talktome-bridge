@@ -334,6 +334,7 @@ docker build -f docker/Dockerfile -t mxl-talktome-bridge:dev .     # runtime ima
 tests/integration/lifecycle.sh mxl-talktome-bridge:dev             # §9 test 8
 tests/integration/talktome.sh mxl-talktome-bridge:dev              # §9 tests 1–4, 6, 7 (5 with NETEM=1)
 tests/integration/reopen.sh mxl-talktome-bridge:dev                # source flows paused, deleted, replaced
+tests/integration/tick.sh mxl-talktome-bridge:dev 16               # the 10 ms audio tick while flows are looked up
 TTM_PUBLIC_IP=ttb-it-talktome tests/integration/talktome.sh mxl-talktome-bridge:dev  # same, TalkToMe announces a DNS name
 ```
 

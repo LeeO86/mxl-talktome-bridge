@@ -13,6 +13,9 @@
 //     Reads the flow in 10 ms blocks for <seconds> and prints one JSON line: the seconds in which a
 //     burst arrived, the median and max delay of its onset after the second boundary, the
 //     longest gap in the flow, and the RMS level outside the bursts.
+//   ttb-flow-tool lag <domain dir> <flow id> <seconds>
+//     Looks every 0.5 ms how far the flow's head is behind now and prints one JSON line. A writer of
+//     10 ms blocks gives up to 10 ms and a little; late_blocks counts how often it passed 20 ms.
 #include "mxl/domain.hpp"
 #include "util/net.hpp"
 
@@ -206,13 +209,38 @@ int measure(std::string const& dir, std::string const& flow, int seconds, double
         delays.size(), seconds, median, maxDelay, missing, longestGap, quietDb);
     return 0;
 }
+
+int lag(std::string const& dir, std::string const& flow, int seconds)
+{
+    MxlDomain domain(dir, idOf(dir), 200'000'000, false);
+    MxlAudioReader reader;
+    if (!reader.open(domain, flow))
+    {
+        std::printf("{\"error\":\"cannot open flow %s\"}\n", flow.c_str());
+        return 2;
+    }
+    double maxMs = 0;
+    int late = 0;
+    bool wasLate = false;
+    auto const end = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    while (std::chrono::steady_clock::now() < end)
+    {
+        double const ms = (static_cast<double>(grainIndexNow(kRate)) - static_cast<double>(reader.head())) / 48.0;
+        maxMs = std::max(maxMs, ms);
+        late += ms > 20 && !wasLate ? 1 : 0;
+        wasLate = ms > 20;
+        std::this_thread::sleep_for(std::chrono::microseconds(500));
+    }
+    std::printf("{\"seconds\":%d,\"max_lag_ms\":%.1f,\"late_blocks\":%d}\n", seconds, maxMs, late);
+    return 0;
+}
 } // namespace
 
 int main(int argc, char** argv)
 {
     if (argc < 5)
     {
-        std::fprintf(stderr, "usage: ttb-flow-tool write|measure <domain dir> <flow id> <seconds> [hz|threshold]\n");
+        std::fprintf(stderr, "usage: ttb-flow-tool write|write-video|measure|lag <domain dir> <flow id> <seconds> [hz|threshold]\n");
         return 64;
     }
     std::string const cmd = argv[1];
@@ -238,6 +266,10 @@ int main(int argc, char** argv)
         if (cmd == "measure")
         {
             return measure(argv[2], argv[3], std::atoi(argv[4]), argc > 5 ? std::atof(argv[5]) : -30.0);
+        }
+        if (cmd == "lag")
+        {
+            return lag(argv[2], argv[3], std::atoi(argv[4]));
         }
     }
     catch (std::exception const& ex)

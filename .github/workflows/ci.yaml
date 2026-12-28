@@ -50,6 +50,8 @@ jobs:
         run: tests/integration/lifecycle.sh mxl-talktome-bridge:ci
       - name: Source flows paused, deleted and replaced
         run: tests/integration/reopen.sh mxl-talktome-bridge:ci
+      - name: The look-up of flows does not delay the audio (16 channels, some room for a shared runner)
+        run: tests/integration/tick.sh mxl-talktome-bridge:ci 16 20 8
 
   talktome:
     needs: image

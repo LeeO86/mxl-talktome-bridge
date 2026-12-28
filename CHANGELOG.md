@@ -16,11 +16,14 @@ All notable changes to this project are documented here. The format follows
   only into one of them and could miss the flow. Now it takes the one with the live
   flow (newest data younger than 500 ms), and looks again once per second while an input has no
   signal: a source can move between the two, and the files of the dead flow stay on disk.
+- The look-up of a talk input's flow no longer runs on the 10 ms audio thread. With many channels whose
+  source was off it delayed the audio (1.1.0: up to 20 ms with 16 channels).
 
 ### Added
 
 - Metric `feed_video_missed_grains_total` (and `missed_grains` in `/api/v1/status`): grains of the
   feed's MXL video that were not there in time or marked invalid.
+- Integration test `tick.sh`: the return flow stays in time while flows are looked up.
 - Integration test `reopen.sh`: 22 cases of paused, deleted, replaced and moved source flows.
 
 ## [1.1.0] - 2026-12-06

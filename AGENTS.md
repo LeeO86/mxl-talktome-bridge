@@ -33,6 +33,7 @@ docker build -f docker/Dockerfile -t mxl-talktome-bridge:dev .     # runtime ima
 tests/integration/lifecycle.sh mxl-talktome-bridge:dev             # start, ready, SIGTERM, cleanup
 tests/integration/talktome.sh mxl-talktome-bridge:dev              # §9 against a TalkToMe container
 tests/integration/reopen.sh mxl-talktome-bridge:dev                # MXL source flows paused, deleted, replaced
+tests/integration/tick.sh mxl-talktome-bridge:dev 16               # the 10 ms audio tick while flows are looked up
 docker compose -f docker/docker-compose.demo.yaml up               # demo: TalkToMe, Prometheus, Grafana
 ```
 
