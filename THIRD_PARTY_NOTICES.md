@@ -1,5 +1,14 @@
 # Third-party notices
 
+Everything the image ships, with version, licence and source, is in `THIRD_PARTY_LICENSES.md`.
+`docker/licenses.sh` writes that list while the image is built; each image has its own in
+`/usr/share/doc/mxl-talktome-bridge/` and the licence texts in `/usr/share/doc/`. The copy in this
+repository is from one build; renew it with
+
+```bash
+docker run --rm --entrypoint cat <image> /usr/share/doc/mxl-talktome-bridge/THIRD_PARTY_LICENSES.md > THIRD_PARTY_LICENSES.md
+```
+
 ## Linked libraries
 
 | Component | Licence | Use |
