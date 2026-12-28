@@ -13,9 +13,12 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <charconv>
+#include <chrono>
 #include <cstring>
 #include <deque>
 #include <sstream>
+#include <system_error>
 
 namespace ttb
 {
@@ -55,6 +58,26 @@ std::string readHeaders(int fd)
 // A UI client that falls this far behind is dropped; its page reconnects by itself.
 constexpr std::size_t kMaxQueuedFrames = 64;
 constexpr std::size_t kMaxQueuedBytes = 1024 * 1024;
+// The largest request is a settings document of a few kilobytes.
+constexpr int kMaxBodyBytes = 1024 * 1024;
+// Normal requests open at once. Above it the oldest is closed, not the new one refused: idle
+// connections cannot keep /livez and /readyz away.
+constexpr std::size_t kMaxRequests = 64;
+// Threads for them. More than kMaxRequests only while handlers of closed requests still run.
+constexpr int kMaxRequestThreads = 128;
+// Web UI pages open at once (each has a thread and a socket).
+constexpr std::size_t kMaxClients = 64;
+// A client that sends nothing for this long while its request is not complete is given up.
+constexpr int kReceiveTimeoutS = 5;
+
+// The Content-Length value; -1 when it is not a number or above kMaxBodyBytes.
+int parseContentLength(std::string const& text)
+{
+    int value = 0;
+    auto const* const end = text.data() + text.size();
+    auto const [rest, error] = std::from_chars(text.data(), end, value);
+    return error == std::errc{} && rest == end && value >= 0 && value <= kMaxBodyBytes ? value : -1;
+}
 
 std::string wsFrame(std::string const& text)
 {
@@ -316,14 +339,54 @@ void HttpServer::acceptLoop()
         int const fd = ::accept(listenFd_, nullptr, nullptr);
         if (fd < 0)
         {
+            // For example no file descriptor left: do not spin.
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
             continue;
         }
         // Normal replies: a client that does not take the reply within 2 s is given up.
         timeval timeout{};
         timeout.tv_sec = 2;
         ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-        std::thread(&HttpServer::handle, this, fd).detach();
+        timeout.tv_sec = kReceiveTimeoutS;
+        ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        {
+            std::lock_guard const lock{requestsMu_};
+            if (requests_.size() >= kMaxRequests)
+            {
+                ::shutdown(requests_.front(), SHUT_RDWR); // wakes its thread, which closes it
+                requests_.pop_front();
+            }
+            requests_.push_back(fd);
+        }
+        if (requestThreads_.load() >= kMaxRequestThreads)
+        {
+            closeRequest(fd);
+            continue;
+        }
+        requestThreads_.fetch_add(1);
+        try
+        {
+            std::thread([this, fd] {
+                handle(fd);
+                requestThreads_.fetch_sub(1);
+            }).detach();
+        }
+        catch (std::system_error const& ex)
+        {
+            requestThreads_.fetch_sub(1);
+            closeRequest(fd);
+            log::error("http_thread_failed", {{"error", ex.what()}});
+        }
     }
+}
+
+void HttpServer::closeRequest(int fd)
+{
+    {
+        std::lock_guard const lock{requestsMu_};
+        requests_.erase(std::remove(requests_.begin(), requests_.end(), fd), requests_.end());
+    }
+    ::close(fd);
 }
 
 void HttpServer::handle(int fd)
@@ -332,7 +395,7 @@ void HttpServer::handle(int fd)
     auto const split = raw.find("\r\n\r\n");
     if (split == std::string::npos)
     {
-        ::close(fd);
+        closeRequest(fd);
         return;
     }
     std::string const head = raw.substr(0, split);
@@ -380,8 +443,14 @@ void HttpServer::handle(int fd)
         request.headers.emplace_back(name, value);
         if (name == "Content-Length" || name == "content-length")
         {
-            contentLength = std::stoi(value);
+            contentLength = parseContentLength(value);
         }
+    }
+    if (contentLength < 0)
+    {
+        sendAll(fd, "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        closeRequest(fd);
+        return;
     }
     while (static_cast<int>(body.size()) < contentLength)
     {
@@ -393,6 +462,11 @@ void HttpServer::handle(int fd)
         }
         body.append(buf, buf + n);
     }
+    if (static_cast<int>(body.size()) < contentLength)
+    {
+        closeRequest(fd); // the rest never came
+        return;
+    }
     if (contentLength > 0 && static_cast<int>(body.size()) > contentLength)
     {
         body.resize(static_cast<std::size_t>(contentLength));
@@ -402,12 +476,21 @@ void HttpServer::handle(int fd)
     auto const upgrade = request.header("Upgrade");
     if (request.path == "/api/v1/events" && (upgrade == "websocket" || upgrade == "WebSocket"))
     {
+        {
+            std::lock_guard const lock{clientsMu_};
+            if (clients_.size() >= kMaxClients)
+            {
+                log::warn("ui_client_refused", {{"peer", peerOf(fd)}, {"open", std::to_string(clients_.size())}});
+                closeRequest(fd);
+                return;
+            }
+        }
         auto const key = request.header("Sec-WebSocket-Key");
         auto const accept = base64Encode(sha1(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").data(), 20);
         std::string response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n";
         if (!sendAll(fd, response))
         {
-            ::close(fd);
+            closeRequest(fd);
             return;
         }
         auto client = std::make_shared<WsClient>();
@@ -417,16 +500,36 @@ void HttpServer::handle(int fd)
             std::lock_guard const lock{clientsMu_};
             clients_.push_back(client);
         }
+        {
+            // From here on it is a UI page, not a request that makes room for others.
+            std::lock_guard const lock{requestsMu_};
+            requests_.erase(std::remove(requests_.begin(), requests_.end(), fd), requests_.end());
+        }
+        requestThreads_.fetch_sub(1);
         serveWebSocket(*client);
+        requestThreads_.fetch_add(1); // handle() is counted down when it returns
         {
             std::lock_guard const lock{clientsMu_};
             clients_.erase(std::remove(clients_.begin(), clients_.end(), client), clients_.end());
         }
-        ::close(fd);
+        closeRequest(fd);
         return;
     }
 
-    HttpResponse response = handler_ ? handler_(request) : HttpResponse{404, "text/plain", "not found", {}};
+    HttpResponse response{404, "text/plain", "not found", {}};
+    try
+    {
+        if (handler_)
+        {
+            response = handler_(request);
+        }
+    }
+    catch (std::exception const& ex)
+    {
+        // One bad request must not end the process (and with it the media).
+        log::error("http_request_failed", {{"path", request.path}, {"error", ex.what()}});
+        response = HttpResponse{500, "application/json", "{\"error\":\"internal error\"}", {}};
+    }
     std::ostringstream out;
     char const* reason = "OK";
     if (response.status == 400)
@@ -460,6 +563,6 @@ void HttpServer::handle(int fd)
     out << "\r\n";
     sendAll(fd, out.str());
     sendAll(fd, response.body);
-    ::close(fd);
+    closeRequest(fd);
 }
 } // namespace ttb
