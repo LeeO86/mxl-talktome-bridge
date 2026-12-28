@@ -18,7 +18,7 @@ import time
 IMAGE = sys.argv[1]
 ENV = os.environ.get
 CURL, PREFIX = ENV("CURL", "curl"), ENV("PREFIX", "ttb")
-NET, REG, BRIDGE, VOL = (f"{PREFIX}-ns-{n}" for n in ("net", "registry", "bridge", "config"))
+NET, REG, BRIDGE, VOL, MXL, KEEP = (f"{PREFIX}-ns-{n}" for n in ("net", "registry", "bridge", "config", "mxl", "keep"))
 SUBNET = ENV("SUBNET", "172.30.77.0/24")
 REG_IP, TTM_IP = (SUBNET.replace("0/24", n) for n in ("20", "10"))
 WEB, NMOS, QUERY = (f"http://127.0.0.1:{ENV(k, d)}" for k, d in (("WEB_HOST", "18210"), ("NMOS_HOST", "13310"), ("QUERY_HOST", "13211")))
@@ -73,8 +73,8 @@ def metric(name):
 
 
 def cleanup():
-    docker("rm", "-f", BRIDGE, REG, check=False)
-    docker("volume", "rm", VOL, check=False)
+    docker("rm", "-f", BRIDGE, REG, KEEP, check=False)
+    docker("volume", "rm", VOL, MXL, check=False)
     docker("network", "rm", NET, check=False)
 
 
@@ -88,9 +88,12 @@ def start_registry():
 def main():
     docker("network", "create", "--subnet", SUBNET, NET)
     docker("volume", "create", VOL)
+    # The MXL root stays when the bridge is killed: a second container holds the tmpfs volume.
+    docker("volume", "create", "--driver", "local", "--opt", "type=tmpfs", "--opt", "device=tmpfs", "--opt", "o=size=256m,uid=1000,gid=1000", MXL)
+    docker("run", "-d", "--name", KEEP, "--network", "none", "--user", "1000:1000", "-v", f"{MXL}:/mxl", "--entrypoint", "/bin/sleep", IMAGE, "infinity")
     # Nobody listens on TALKTOME_URL. The volume takes the owner of the image's /config.
     docker("run", "-d", "--name", BRIDGE, "--network", NET, "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only",
-           "--tmpfs", "/Volumes/mxl:uid=1000,gid=1000", "-v", f"{VOL}:/config",
+           "-v", f"{MXL}:/Volumes/mxl", "-v", f"{VOL}:/config",
            "-p", f"127.0.0.1:{WEB.rsplit(':', 1)[1]}:8210", "-p", f"127.0.0.1:{NMOS.rsplit(':', 1)[1]}:3310",
            "-e", "NMOS_HOST_ADDRESS=192.0.2.5", "-e", "NMOS_SEED=state-test", "-e", 'NMOS_TAGS={"urn:x-example:production":["demo"]}', "-e", "CHANNELS=2",
            "-e", f"NMOS_REGISTRY_ADDRESS={REG_IP}", "-e", "NMOS_REGISTRY_PORT=3210", "-e", f"TALKTOME_URL=http://{TTM_IP}:8443", "-e", "TALKTOME_API_KEY=x", IMAGE)
@@ -215,13 +218,18 @@ def main():
     senders("after an import (it does not switch a sender)", off=[2])
 
     print("- killed and started again")
+    # As if it was killed after 1 went off in the file and before the flow was removed.
+    docker("exec", BRIDGE, "sed", "-i", '0,/"return_enabled": true/s//"return_enabled": false/', "/config/bridge.json")
     docker("kill", "-s", "KILL", BRIDGE)
+    left = docker("exec", KEEP, "ls", f"/mxl/{info['domain_id']}")
+    check(ids["return audio flow", 1] in left, "the killed bridge left the flow of 1", left)
     docker("start", BRIDGE)
     wait(lambda: http(WEB + "/readyz")[0] == 200, 20)
     again = {(r["what"], r["channel"]): r["id"] for r in http(WEB + "/api/v1/nmos")[1]["resources"]}
     check(again == ids, "all ids are the same")
     receivers("after a kill")
-    senders("after a kill", off=[2])
+    senders("after a kill, both off", off=[1, 2])
+    switch(1, True)
     switch(2, True)
     senders("on after the kill")
     flow_def = json.loads(docker("exec", BRIDGE, "cat", data_file(2).replace("/data", "/flow_def.json")))

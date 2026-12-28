@@ -78,8 +78,8 @@ void FeedVideo::start(Target const& target)
 
 void FeedVideo::stop()
 {
+    // The thread ends its heartbeat itself: one that hangs stays visible on /livez.
     impl_->running.store(false);
-    impl_->beat.end();
     if (impl_->thread.joinable())
     {
         impl_->thread.join();

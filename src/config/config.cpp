@@ -261,7 +261,10 @@ EnvConfig parseEnv(EnvLookup const& env, ConfigError& error)
     c.tslTcpPort = intVar(env, "TSL_TCP_PORT", c.tslTcpPort, 1, 65535, error);
 
     c.configDir = stateDir(env, c.configDir, error);
-    c.logLevel = lower(get(env, "LOG_LEVEL", c.logLevel));
+    if (auto const level = lower(trim(get(env, "LOG_LEVEL"))); !level.empty())
+    {
+        c.logLevel = level;
+    }
     if (!log::isLevel(c.logLevel))
     {
         error.messages.push_back("LOG_LEVEL: must be error, warn, info or debug (got \"" + c.logLevel + "\")");

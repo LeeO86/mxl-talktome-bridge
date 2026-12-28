@@ -14,6 +14,14 @@ API_KEY=${API_KEY:-ci-test-key}
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 fail() { log "FAIL: $*"; exit 1; }
 
+# mxl_volume NAME IMAGE: a tmpfs volume that keeps its files when the bridge ends: the container
+# NAME-keep holds it. Without that, the next container that mounts it gets an empty one.
+mxl_volume() {
+  docker volume create --driver local --opt type=tmpfs --opt device=tmpfs --opt o=size=256m,uid=1000,gid=1000 "$1" >/dev/null
+  docker run -d --name "$1-keep" --network none --user 1000:1000 -v "$1:/mxl" --entrypoint /bin/sleep "$2" infinity >/dev/null
+}
+mxl_left() { docker exec "$1-keep" ls -A /mxl; }
+
 # json <python expression on `d`> — reads JSON on stdin (python -I: no local imports).
 json() { python3 -I -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 

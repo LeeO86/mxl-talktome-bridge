@@ -186,7 +186,7 @@ public:
 private:
     struct Channel;
     // A look-up of the domain that holds a flow (findFlowDomain). It reads files and can take
-    // milliseconds, so helperLoop() does it, not the 10 ms tick.
+    // milliseconds, so searchLoop() does it, not the 10 ms tick.
     struct Search
     {
         int channel = 0;
@@ -196,7 +196,8 @@ private:
         std::string path;    // the result
     };
     // Opening a return flow's writer, or releasing it, which removes the flow from the disk. Also
-    // file work for helperLoop(), so that the other return flows do not wait for it.
+    // file work, so that the other return flows do not wait for it. It has its own thread
+    // (writerLoop()): a look-up that hangs in a foreign domain must not hold up a sender.
     struct WriterJob
     {
         int channel = 0;
@@ -206,7 +207,8 @@ private:
         std::unique_ptr<MxlAudioWriter> writer; // to release, or the result
     };
     void run();
-    void helperLoop();
+    void searchLoop();
+    void writerLoop();
     void doWriterJob(WriterJob& job);
     void tick(std::uint64_t endIndex);
     void switchWriters();
@@ -228,12 +230,13 @@ private:
     std::atomic<std::uint64_t> lateTicks_{0};
     std::int64_t lastOpenMs_ = 0;
     Heartbeat beat_{"audio"};
-    std::thread helperThread_;
+    std::thread searchThread_;
+    std::thread writerThread_;
     std::mutex helperMu_;
     std::condition_variable helperCv_;
     std::vector<Search> searches_; // to do
     std::vector<Search> found_;    // done, for the next tick
-    std::vector<WriterJob> writerJobs_;  // to do, before the searches
+    std::vector<WriterJob> writerJobs_;  // to do
     std::vector<WriterJob> writersDone_; // done, for the next tick
 };
 } // namespace ttb

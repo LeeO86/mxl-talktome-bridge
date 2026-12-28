@@ -37,10 +37,17 @@ TEST_CASE("clean-up removes only the own domain")
     int const writer = ::open((flow / "data").c_str(), O_RDONLY);
     REQUIRE(::flock(writer, LOCK_SH) == 0);
     CHECK_FALSE(removeOwnDomain(own.string(), "id-1"));
+    // The same for one flow, until its writer is dead.
+    CHECK_FALSE(removeDeadFlow(own.string(), "f"));
     CHECK(std::filesystem::exists(flow / "data"));
     ::close(writer);
+    CHECK(removeDeadFlow(own.string(), "f"));
+    CHECK_FALSE(std::filesystem::exists(flow));
+    CHECK_FALSE(removeDeadFlow(own.string(), "f"));
 
-    CHECK(removeOwnDomain(own.string(), "id-1"));
+    // Ids are UUIDs: capital letters do not make another domain.
+    CHECK(ensureOutputDomain(own.string(), "ID-1", 200'000'000, &error));
+    CHECK(removeOwnDomain(own.string(), "ID-1"));
     CHECK_FALSE(std::filesystem::exists(own));
 
     // No domain_def.json: not known to be ours.

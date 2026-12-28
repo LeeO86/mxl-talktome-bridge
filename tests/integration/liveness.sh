@@ -48,4 +48,22 @@ log "ok: 503 with the thread's name"
 # The thread reads what is written now.
 docker exec "$BRIDGE" bash -c "cd /Volumes/mxl/$ID && cat saved.json >options.json"
 wait_livez 10 " 200"
-log "PASS: 200 again"
+log "ok: 200 again"
+
+# A look-up that hangs in another domain (no signal: the bridge looks for the flow elsewhere) does not
+# hold up a return sender.
+docker exec "$BRIDGE" bash -c "mkdir /Volumes/mxl/other; mkfifo /Volumes/mxl/other/domain_def.json"
+sleep 3
+TX=$($CURL -s "http://127.0.0.1:$WEB_HOST/api/v1/nmos" | json 'next(r["id"] for r in d["resources"] if r["what"] == "return audio")')
+flows() { docker exec "$BRIDGE" sh -c 'ls /Volumes/mxl/*/domain_def.json /Volumes/mxl/*/*.mxl-flow/data 2>/dev/null | grep -vc "domain_def\|$1"' sh "$FLOW" || true; }
+switch() { # switch true|false FLOWS
+  $CURL -s -o /dev/null -X PATCH -H 'Content-Type: application/json' "http://127.0.0.1:$NMOS_HOST/x-nmos/connection/v1.2/single/senders/$TX/staged" \
+    -d "{\"master_enable\":$1,\"activation\":{\"mode\":\"activate_immediate\"}}"
+  for _ in $(seq 12); do [ "$(flows)" = "$2" ] && return 0; sleep 0.25; done
+  fail "master_enable $1 while a look-up hangs: $(flows) return flows, expected $2"
+}
+[ "$(flows)" = 1 ] || fail "no return flow: $(flows)"
+switch false 0
+switch true 1
+case "$(livez)" in *" 200") ;; *) fail "/livez with a look-up that hangs: $(livez)" ;; esac
+log "PASS: sender off and on while a look-up hangs"
