@@ -89,6 +89,7 @@ private:
     BridgeContext ctx_;
     TalkToMeTally tally_;
 
+    std::mutex settingsMu_; // over settingsChanged()
     mutable std::mutex mu_;
     std::condition_variable cv_;
     std::map<std::string, std::unique_ptr<Port>> ports_;

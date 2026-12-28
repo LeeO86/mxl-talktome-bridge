@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Readiness and NMOS state: /readyz without TalkToMe, before and after the registry, registry lost
-and back empty; IS-04 and IS-05 agree, label changes, and the same state after a kill.
+and back empty; IS-04 and IS-05 agree, a return sender switched off and on (master_enable), label
+changes, and the same state after a kill.
 
   tests/integration/nmos_state.py <bridge image>
 
@@ -9,6 +10,7 @@ Needs docker only (a fake registry, no TalkToMe). Environment as in lib.sh: CURL
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -113,17 +115,74 @@ def main():
     domain_label = json.loads(docker("exec", BRIDGE, "cat", f"/Volumes/mxl/{info['domain_id']}/domain_def.json"))["label"]
     check(domain_label == "mxl-talktome-bridge", "label of the own MXL domain", domain_label)
 
-    def sender_ok():
-        active = connection("senders", sender, "active")[1]
-        leg = active["transport_params"][0]
-        want = (True, info["domain_id"], ids["return audio flow", 1], True)
-        seen = (active["master_enable"], leg["mxl_domain_id"], leg["mxl_flow_id"], node("senders", sender)["subscription"]["active"])
-        return seen == want, seen
+    def data_file(n):
+        return f"/Volumes/mxl/{info['domain_id']}/{ids['return audio flow', n]}.mxl-flow/data"
 
-    check(*((lambda r: (r[0], "return sender active in both", r[1]))(sender_ok())))
-    connection("senders", sender, "staged", {"master_enable": True, "activation": {"mode": "activate_immediate"},
-                                             "transport_params": [{"mxl_domain_id": "auto", "mxl_flow_id": "auto"}]})
-    check(*((lambda r: (r[0], "the same after a PATCH with auto", r[1]))(sender_ok())))
+    def senders(when, off=()):
+        """IS-05, IS-04, the disk, the status and the metric say the same about every return sender. None has a signal."""
+        def wrong():
+            found = []
+            for n in (1, 2):
+                rid, flow = ids["return audio", n], ids["return audio flow", n]
+                active, staged = (connection("senders", rid, e)[1] for e in ("active", "staged"))
+                channel = http(WEB + "/api/v1/status")[1]["channels"][n - 1]
+                on = {"active": active["master_enable"], "staged": staged["master_enable"], "IS-04": node("senders", rid)["subscription"]["active"],
+                      "disk": subprocess.run(["docker", "exec", BRIDGE, "test", "-e", data_file(n)]).returncode == 0,
+                      "status": channel.get("return_enabled"), "metric": metric(f'sender_enabled{{channel="{n}",sender="return"}}') == "1"}
+                leg = {"mxl_domain_id": info["domain_id"], "mxl_flow_id": flow}
+                if set(on.values()) != {n not in off} or active["transport_params"] != [leg] or node("flows", flow).get("id") != flow:
+                    found.append((n, on, active["transport_params"]))
+            return found
+        wait(lambda: not wrong(), 2)
+        check(not wrong(), f"return senders agree {when}", wrong())
+        check(http(WEB + "/readyz")[0] == 200, f"ready {when}", http(WEB + "/readyz"))
+
+    def switch(n, on, **more):
+        return connection("senders", ids["return audio", n], "staged", {"master_enable": on, "activation": {"mode": "activate_immediate"}, **more})[0]
+
+    def tool(*args):
+        return subprocess.Popen(["docker", "exec", BRIDGE, "ttb-flow-tool", *args], stdout=subprocess.PIPE, text=True)
+
+    def events(name):
+        log = subprocess.run(["docker", "logs", BRIDGE], capture_output=True, text=True).stderr
+        return [line for line in log.splitlines() if f'"event":"{name}"' in line and '"client"' in line]
+
+    senders("at the start")
+    switch(1, True, transport_params=[{"mxl_domain_id": "auto", "mxl_flow_id": "auto"}])
+    senders("after a PATCH with auto")
+
+    print("- a return sender off and on")
+    domain = f"/Volumes/mxl/{info['domain_id']}"
+    readers = [tool("measure", domain, ids["return audio flow", 1], "3") for _ in range(2)]
+    other = tool("lag", domain, ids["return audio flow", 2], "6")
+    time.sleep(1)
+    check(switch(1, False) == 200, "PATCH master_enable false")
+    senders("with 1 off", off=[1])
+    line = events("sender_disabled")
+    check(len(line) == 1 and sender in line[0] and re.search(r'"client":"\d+\.\d+\.\d+\.\d+"', line[0]), "the log names the sender and the client", line)
+    check(switch(1, False) == 200, "the same PATCH again")
+    senders("with 1 off twice", off=[1])
+    check(len(events("sender_disabled")) == 1, "logged once")
+    check([r.wait() for r in readers] == [0, 0], "two readers had the flow open")
+    def blocks():
+        return http(WEB + "/api/v1/status")[1]["channels"][0].get("return_blocks", 0)
+
+    before = blocks()
+    time.sleep(0.5)
+    check(blocks() == before, "nothing is written while it is off", (before, blocks()))
+    begin = time.monotonic()
+    switch(1, True)
+    on = wait(lambda: blocks() > before, 3)
+    check(on and time.monotonic() - begin < 1, "the first block within 1 s", time.monotonic() - begin)
+    senders("with 1 on again")
+    lag = json.loads(tool("lag", domain, ids["return audio flow", 1], "1").communicate()[0])
+    check(lag.get("max_lag_ms", 1000) < 100, "the same flow is written", lag)
+    lag = json.loads(other.communicate()[0])
+    check(lag["max_lag_ms"] < 40, "the other return had no gap", lag)
+    check(len(events("sender_enabled")) == 1, "the log has it", events("sender_enabled"))
+    for on in (False, True, False):
+        switch(2, on)
+    senders("after off, on, off at once", off=[2])
 
     params = {"mxl_domain_id": DOMAIN, "mxl_flow_id": FLOW}
     connection("receivers", audio, "staged", {"master_enable": True, "sender_id": SENDER, "activation": {"mode": "activate_immediate"}, "transport_params": [params]})
@@ -146,6 +205,15 @@ def main():
     check(wait(lambda: http(f"{QUERY}/x-nmos/query/v1.3/receivers/{audio}")[1].get("label") == want, 3), "and the registry")
     check(node("receivers", audio)["tags"]["urn:x-nmos:tag:grouphint/v1.0"] == ["IFB 1:Talk"], "with its group hint", node("receivers", audio)["tags"])
 
+    http(WEB + "/api/v1/settings", "PUT", {"channels": [{"number": 2, "label": "IFB 2"}]})
+    wait(lambda: node("senders", ids["return audio", 2])["label"] == "IFB 2 TalkToMe return", 2)
+    senders("after a new label while 2 is off", off=[2])
+    exported = http(WEB + "/api/v1/config/export")[1]
+    http(WEB + "/api/v1/config/import", "POST", exported)
+    exported["settings"]["channels"][1]["return_enabled"] = True
+    http(WEB + "/api/v1/config/import", "POST", exported)
+    senders("after an import (it does not switch a sender)", off=[2])
+
     print("- killed and started again")
     docker("kill", "-s", "KILL", BRIDGE)
     docker("start", BRIDGE)
@@ -153,6 +221,11 @@ def main():
     again = {(r["what"], r["channel"]): r["id"] for r in http(WEB + "/api/v1/nmos")[1]["resources"]}
     check(again == ids, "all ids are the same")
     receivers("after a kill")
+    senders("after a kill", off=[2])
+    switch(2, True)
+    senders("on after the kill")
+    flow_def = json.loads(docker("exec", BRIDGE, "cat", data_file(2).replace("/data", "/flow_def.json")))
+    check(flow_def["label"] == "IFB 2 TalkToMe return", "with the new label", flow_def["label"])
 
     print("- registry lost and back")
     docker("rm", "-f", REG)

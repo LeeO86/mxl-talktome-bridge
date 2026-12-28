@@ -26,8 +26,10 @@ public:
     };
     using ChannelsFn = std::function<std::vector<ChannelSettings>()>;
     using ActivationFn = std::function<void(Activation const&)>;
+    // IS-05 activated a return sender; `client` is the address that sent the request.
+    using SenderFn = std::function<void(int channel, bool enable, std::string const& senderId, std::string const& client)>;
 
-    NmosNode(EnvConfig const& env, NmosIds ids, std::string outputDomainId, ChannelsFn channels, ActivationFn onActivation);
+    NmosNode(EnvConfig const& env, NmosIds ids, std::string outputDomainId, ChannelsFn channels, ActivationFn onActivation, SenderFn onSender);
     ~NmosNode();
 
     // Starts the node thread. Throws when the NMOS ports cannot be bound (exit 75).

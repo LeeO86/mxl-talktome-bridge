@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <iterator>
 
 namespace ttb
 {
@@ -26,7 +27,10 @@ struct MediaEngine::Channel
 {
     ChannelFlows flows;
     ChannelStats stats;
-    std::unique_ptr<MxlAudioWriter> writer;
+    std::unique_ptr<MxlAudioWriter> writer; // null while the return is off
+    bool switching = false;                 // a WriterJob of this channel is under way
+    bool returnMissing = true;              // the return is on and could not be made (yet)
+    std::int64_t retryMs = 0;
     MxlAudioReader reader;
     std::string openedDomain;
     std::string openedFlow;
@@ -99,7 +103,7 @@ MediaEngine::~MediaEngine()
 void MediaEngine::start()
 {
     running_.store(true);
-    searchThread_ = std::thread([this] { searchLoop(); });
+    helperThread_ = std::thread([this] { helperLoop(); });
     thread_ = std::thread([this] { run(); });
 }
 
@@ -110,16 +114,18 @@ void MediaEngine::stop()
     {
         thread_.join();
     }
-    if (searchThread_.joinable())
+    if (helperThread_.joinable())
     {
         {
-            std::lock_guard const lock(searchMu_);
+            std::lock_guard const lock(helperMu_);
         }
-        searchCv_.notify_all();
-        searchThread_.join();
+        helperCv_.notify_all();
+        helperThread_.join();
     }
     // Release the readers and writers (SPECIFICATION.md §11.4, first shutdown step).
     // The channels themselves stay: the API may still read their counters.
+    writerJobs_.clear();
+    writersDone_.clear();
     for (auto& c : channels_)
     {
         c->writer.reset();
@@ -178,7 +184,7 @@ void MediaEngine::openInputs()
     std::vector<Search> found;
     std::vector<Search> searches;
     {
-        std::lock_guard const lock(searchMu_);
+        std::lock_guard const lock(helperMu_);
         found.swap(found_);
     }
     bool const due = now - lastOpenMs_ >= 200;
@@ -271,21 +277,94 @@ void MediaEngine::openInputs()
     if (!searches.empty())
     {
         {
-            std::lock_guard const lock(searchMu_);
+            std::lock_guard const lock(helperMu_);
             searches_.insert(searches_.end(), searches.begin(), searches.end());
         }
-        searchCv_.notify_all();
+        helperCv_.notify_all();
     }
 }
 
-void MediaEngine::searchLoop()
+// Opens and releases the writers of the return flows, as the channels' IS-05 state asks for.
+void MediaEngine::switchWriters()
 {
-    std::unique_lock lock(searchMu_);
+    auto const now = nowMs();
+    std::vector<WriterJob> done;
+    std::vector<WriterJob> jobs;
+    {
+        std::lock_guard const lock(helperMu_);
+        done.swap(writersDone_);
+    }
+    bool ready = !channels_.empty();
+    for (auto& c : channels_)
+    {
+        for (auto& job : done)
+        {
+            if (job.channel == c->flows.number)
+            {
+                c->switching = false;
+                c->writer = std::move(job.writer);
+                c->returnMissing = job.open && !c->writer;
+                c->retryMs = c->returnMissing ? now + 5000 : 0;
+            }
+        }
+        if (!c->flows.returnOn)
+        {
+            c->returnMissing = false;
+            c->retryMs = 0;
+        }
+        if (!c->switching && c->flows.returnOn != (c->writer != nullptr) && now >= c->retryMs)
+        {
+            c->switching = true;
+            jobs.push_back({c->flows.number, c->flows.returnOn, c->flows.returnFlowId, c->flows.label, std::move(c->writer)});
+        }
+        ready = ready && !c->returnMissing;
+    }
+    flowsReady_.store(ready);
+    if (!jobs.empty())
+    {
+        {
+            std::lock_guard const lock(helperMu_);
+            std::move(jobs.begin(), jobs.end(), std::back_inserter(writerJobs_));
+        }
+        helperCv_.notify_all();
+    }
+}
+
+void MediaEngine::doWriterJob(WriterJob& job)
+{
+    job.writer.reset();
+    if (!job.open)
+    {
+        return;
+    }
+    try
+    {
+        job.writer = std::make_unique<MxlAudioWriter>(*output_, job.flowId, job.label + " TalkToMe return", job.label + ":Return", 2);
+    }
+    catch (std::exception const& ex)
+    {
+        log::error("return_flow_failed", {{"channel", std::to_string(job.channel)}, {"error", ex.what()}});
+    }
+}
+
+void MediaEngine::helperLoop()
+{
+    std::unique_lock lock(helperMu_);
     while (running_.load())
     {
+        if (!writerJobs_.empty())
+        {
+            auto job = std::move(writerJobs_.front());
+            writerJobs_.erase(writerJobs_.begin());
+            lock.unlock();
+            doWriterJob(job);
+            lock.lock();
+            writersDone_.push_back(std::move(job));
+            continue;
+        }
         if (searches_.empty())
         {
-            searchCv_.wait(lock);
+            helperCv_.wait(lock);
             continue;
         }
         auto search = std::move(searches_.front());
@@ -336,17 +415,6 @@ void MediaEngine::tick(std::uint64_t endIndex)
                 {
                     auto c = std::make_unique<Channel>();
                     c->flows = flows;
-                    if (output_ != nullptr)
-                    {
-                        try
-                        {
-                            c->writer = std::make_unique<MxlAudioWriter>(*output_, flows.returnFlowId, flows.label + " TalkToMe return", flows.label + ":Return", 2);
-                        }
-                        catch (std::exception const& ex)
-                        {
-                            log::error("return_flow_failed", {{"channel", std::to_string(flows.number)}, {"error", ex.what()}});
-                        }
-                    }
                     channels_.push_back(std::move(c));
                 }
                 else
@@ -354,13 +422,13 @@ void MediaEngine::tick(std::uint64_t endIndex)
                     (*it)->flows = flows;
                 }
             }
-            flowsReady_.store(!channels_.empty() && std::all_of(channels_.begin(), channels_.end(), [](auto const& c) { return c->writer != nullptr; }));
         }
         for (auto const& [id, port] : ports_)
         {
             ports.push_back(port);
         }
     }
+    switchWriters();
     openInputs();
 
     // 1. Talk inputs from MXL, TALK_READ_OFFSET_MS behind now.
@@ -573,7 +641,7 @@ void MediaEngine::tick(std::uint64_t endIndex)
         }
     }
 
-    // 4. Return flows: always written, silence when nobody talks (F4).
+    // 4. Return flows: silence when nobody talks (F4). One that is switched off has no writer.
     for (auto& c : channels_)
     {
         for (auto& v : c->output)

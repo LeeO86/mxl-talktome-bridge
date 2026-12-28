@@ -91,6 +91,8 @@ struct ChannelSettings
     std::string videoDomainId;
     std::string videoFlowId;
     std::string videoSenderId;
+    // IS-05 master_enable of the return sender: false = its flow is not written.
+    bool returnEnabled = true;
 };
 
 // One tally mapping: TSL index (0-based) → TalkToMe user login name (F12). Order = priority.

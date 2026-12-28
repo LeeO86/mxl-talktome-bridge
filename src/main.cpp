@@ -151,7 +151,38 @@ int main()
                 log::error("connection_not_saved", {{"channel", std::to_string(a.channel)}, {"error", saveError}});
             }
             bridge.settingsChanged();
+        },
+        [&store, &bridge](int channel, bool enable, std::string const& senderId, std::string const& client) {
+            // BCP-007-03: false stops the writing of the flow, true starts it. Kept in bridge.json.
+            bool changed = false;
+            std::string saveError;
+            bool const saved = store.update([&](BridgeSettings& s) {
+                for (auto& c : s.channels)
+                {
+                    if (c.number == channel)
+                    {
+                        changed = c.returnEnabled != enable;
+                        c.returnEnabled = enable;
+                    }
+                }
+            }, &saveError);
+            if (!saved)
+            {
+                log::error("connection_not_saved", {{"channel", std::to_string(channel)}, {"error", saveError}});
+            }
+            if (changed)
+            {
+                log::info(enable ? "sender_enabled" : "sender_disabled", {{"sender", senderId}, {"channel", std::to_string(channel)}, {"client", client}});
+                bridge.settingsChanged();
+            }
         });
+    for (auto const& c : store.get().channels)
+    {
+        if (!c.returnEnabled)
+        {
+            log::warn("sender_disabled", {{"sender", ids.returnSender(c.number)}, {"channel", std::to_string(c.number)}, {"reason", "switched off by NMOS before the restart"}});
+        }
+    }
     try
     {
         nmos.start();

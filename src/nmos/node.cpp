@@ -5,7 +5,9 @@
 #include "util/net.hpp"
 
 #include <atomic>
+#include <algorithm>
 #include <chrono>
+#include <map>
 #include <mutex>
 #include <thread>
 
@@ -50,6 +52,7 @@ struct NmosNode::Impl
     std::string outputDomainId;
     ChannelsFn channels;
     ActivationFn onActivation;
+    SenderFn onSender;
     std::atomic<bool> running{false};
     std::atomic<bool> stopRequested{false};
     std::atomic<bool> registered{false};
@@ -59,10 +62,34 @@ struct NmosNode::Impl
     std::string error;
 #if TTB_WITH_NMOS
     std::thread thread;
+    // Who sent the last PATCH per return sender ("" = all of them, the bulk request), with a running number.
+    std::mutex clientsMu;
+    std::map<std::string, std::pair<std::uint64_t, std::string>> clients;
+    std::uint64_t requests = 0;
+
+    void rememberClient(std::string const& path, std::string const& address)
+    {
+        bool const bulk = path.find("/bulk/senders") != std::string::npos;
+        for (auto const& c : channels())
+        {
+            auto const id = ids.returnSender(c.number);
+            if (bulk || path.find("/single/senders/" + id) != std::string::npos)
+            {
+                std::lock_guard const lock(clientsMu);
+                clients[bulk ? "" : id] = {++requests, address};
+                return;
+            }
+        }
+    }
+    std::string clientOf(std::string const& senderId)
+    {
+        std::lock_guard const lock(clientsMu);
+        return std::max(clients[""], clients[senderId]).second;
+    }
 #endif
 };
 
-NmosNode::NmosNode(EnvConfig const& env, NmosIds ids, std::string outputDomainId, ChannelsFn channels, ActivationFn onActivation)
+NmosNode::NmosNode(EnvConfig const& env, NmosIds ids, std::string outputDomainId, ChannelsFn channels, ActivationFn onActivation, SenderFn onSender)
     : impl_(std::make_unique<Impl>())
 {
     impl_->env = env;
@@ -70,6 +97,7 @@ NmosNode::NmosNode(EnvConfig const& env, NmosIds ids, std::string outputDomainId
     impl_->outputDomainId = std::move(outputDomainId);
     impl_->channels = std::move(channels);
     impl_->onActivation = std::move(onActivation);
+    impl_->onSender = std::move(onSender);
 }
 
 NmosNode::~NmosNode()
@@ -120,6 +148,7 @@ std::string NmosNode::summaryJson() const
         add("receiver", ids.audioReceiver(c.number), "talk audio");
         add("receiver", ids.videoReceiver(c.number), "feed video");
         add("sender", ids.returnSender(c.number), "return audio");
+        resources.back().get<picojson::object>()["enabled"] = picojson::value(c.returnEnabled);
         add("flow", ids.returnFlow(c.number), "return audio flow");
     }
     o["resources"] = picojson::value(resources);
@@ -282,6 +311,20 @@ void NmosNode::start()
 
             auto implementation =
                 nmos::experimental::node_implementation()
+                    // Not an authorization: the only handler that sees the request, so the client's address.
+                    .on_validate_authorization([this](nmos::experimental::scope const& scope) -> web::http::experimental::listener::route_handler {
+                        if (scope != nmos::experimental::scopes::connection)
+                        {
+                            return {};
+                        }
+                        return [this](web::http::http_request request, web::http::http_response, utility::string_t const&, web::http::experimental::listener::route_parameters const&) {
+                            if (request.method() == web::http::methods::PATCH || request.method() == web::http::methods::POST)
+                            {
+                                impl_->rememberClient(su(request.request_uri().path()), su(request.remote_address()));
+                            }
+                            return pplx::task_from_result(true);
+                        };
+                    })
                     .on_parse_transport_file([](nmos::resource const&, nmos::resource const&, utility::string_t const&, utility::string_t const&,
                                                  slog::base_gate&) -> web::json::value { throw std::runtime_error("MXL does not use a transport file"); })
                     .on_resolve_auto([this](nmos::resource const&, nmos::resource const& connection, web::json::value& params) {
@@ -325,6 +368,11 @@ void NmosNode::start()
                         }
                         for (auto const& c : impl_->channels())
                         {
+                            if (id == impl_->ids.returnSender(c.number))
+                            {
+                                impl_->onSender(c.number, a.enable, id, impl_->clientOf(id));
+                                break;
+                            }
                             if (id == impl_->ids.audioReceiver(c.number) || id == impl_->ids.videoReceiver(c.number))
                             {
                                 a.channel = c.number;
@@ -400,11 +448,12 @@ void NmosNode::start()
                         auto sender = nmos::make_sender(us(ids.returnSender(c.number)), us(ids.returnFlow(c.number)), nmos::transports::mxl, us(ids.device), utility::string_t{},
                             std::vector<utility::string_t>{}, nodeModel.settings);
                         sender.data[U("label")] = web::json::value::string(us(label + " TalkToMe return"));
-                        sender.data[U("subscription")][U("active")] = web::json::value::boolean(true);
+                        // Follows master_enable only (IS-04: "enabled and configured to send data"), not the signal.
+                        sender.data[U("subscription")][U("active")] = web::json::value::boolean(c.returnEnabled);
                         tagGroup(sender, label, "Return");
                         ensure(nodeModel.node_resources, std::move(sender));
                         auto connection = nmos::make_connection_mxl_sender(us(ids.returnSender(c.number)), us(impl_->outputDomainId), us(ids.returnFlow(c.number)));
-                        connection.data[U("active")][U("master_enable")] = web::json::value::boolean(true);
+                        connection.data[U("active")][U("master_enable")] = web::json::value::boolean(c.returnEnabled);
                         connection.data[U("active")][U("transport_params")][0][U("mxl_domain_id")] = web::json::value::string(us(impl_->outputDomainId));
                         connection.data[U("active")][U("transport_params")][0][U("mxl_flow_id")] = web::json::value::string(us(ids.returnFlow(c.number)));
                         connection.data[U("staged")] = connection.data[U("active")];

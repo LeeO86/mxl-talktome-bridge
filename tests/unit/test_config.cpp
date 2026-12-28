@@ -179,3 +179,15 @@ TEST_CASE("second names of the history and the state directory")
         CHECK(bad.messages.size() == 1);
     }
 }
+
+TEST_CASE("a return sender that is off stays off in bridge.json")
+{
+    ConfigError err;
+    auto s = parseSettings(R"({"channels":[{"number":1}]})", 2, err); // written by an older version
+    CHECK(s.channels[0].returnEnabled);
+    s.channels[1].returnEnabled = false;
+    s = parseSettings(settingsJson(s), 2, err);
+    CHECK(s.channels[0].returnEnabled);
+    CHECK_FALSE(s.channels[1].returnEnabled);
+    CHECK(err.empty());
+}

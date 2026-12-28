@@ -19,6 +19,7 @@
 namespace ttb
 {
 class MxlDomain;
+class MxlAudioWriter;
 
 // One consumed producer: its local UDP port, its jitter buffer, and where the server sends from.
 struct ConsumerMedia
@@ -149,7 +150,7 @@ struct ChannelStats
 
 // The 10 ms TAI tick (SPECIFICATION.md §5): reads every channel's talk input from MXL, encodes and
 // sends each port's talk path, receives and mixes each port's consumers, and writes every
-// channel's return flow (always: silence when nobody talks).
+// channel's return flow (silence when nobody talks), except those switched off by IS-05.
 class MediaEngine
 {
 public:
@@ -158,6 +159,7 @@ public:
         int number = 0;
         std::string label;
         std::string returnFlowId;
+        bool returnOn = true; // false: switched off by IS-05, the flow is not written
         std::vector<int> audioChannels{1, 2};
         std::string audioDomainId;
         std::string audioFlowId;
@@ -175,7 +177,7 @@ public:
     void setChannels(std::vector<ChannelFlows> const& channels);
     void setExcludeOwnPorts(bool exclude);
     [[nodiscard]] ChannelStats const* channelStats(int number) const;
-    // True when every channel's return flow exists (part of /readyz).
+    // True when the return flow of every channel that is switched on exists (part of /readyz).
     [[nodiscard]] bool flowsReady() const { return flowsReady_.load(); }
     [[nodiscard]] std::uint64_t ticks() const { return ticks_.load(); }
     [[nodiscard]] std::uint64_t lateTicks() const { return lateTicks_.load(); }
@@ -183,7 +185,7 @@ public:
 private:
     struct Channel;
     // A look-up of the domain that holds a flow (findFlowDomain). It reads files and can take
-    // milliseconds, so searchLoop() does it, not the 10 ms tick.
+    // milliseconds, so helperLoop() does it, not the 10 ms tick.
     struct Search
     {
         int channel = 0;
@@ -192,9 +194,21 @@ private:
         std::string current; // the domain folder that is open ("" = none)
         std::string path;    // the result
     };
+    // Opening a return flow's writer, or releasing it, which removes the flow from the disk. Also
+    // file work for helperLoop(), so that the other return flows do not wait for it.
+    struct WriterJob
+    {
+        int channel = 0;
+        bool open = false;
+        std::string flowId;
+        std::string label;
+        std::unique_ptr<MxlAudioWriter> writer; // to release, or the result
+    };
     void run();
-    void searchLoop();
+    void helperLoop();
+    void doWriterJob(WriterJob& job);
     void tick(std::uint64_t endIndex);
+    void switchWriters();
     void openInputs();
 
     EnvConfig env_;
@@ -212,10 +226,12 @@ private:
     std::atomic<std::uint64_t> ticks_{0};
     std::atomic<std::uint64_t> lateTicks_{0};
     std::int64_t lastOpenMs_ = 0;
-    std::thread searchThread_;
-    std::mutex searchMu_;
-    std::condition_variable searchCv_;
+    std::thread helperThread_;
+    std::mutex helperMu_;
+    std::condition_variable helperCv_;
     std::vector<Search> searches_; // to do
     std::vector<Search> found_;    // done, for the next tick
+    std::vector<WriterJob> writerJobs_;  // to do, before the searches
+    std::vector<WriterJob> writersDone_; // done, for the next tick
 };
 } // namespace ttb
