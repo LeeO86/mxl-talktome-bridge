@@ -52,6 +52,13 @@ RUN git init /opt/nmos-cpp \
     && git -C /opt/nmos-cpp fetch --depth 1 origin "${NMOS_CPP_REF}" \
     && git -C /opt/nmos-cpp checkout FETCH_HEAD
 
+# WebSocket++ 0.8.2 (used by nmos-cpp): stop_listening() closes the acceptor first and leaves the
+# LISTENING state after it. In between, its I/O thread can accept on the closed acceptor, which can
+# end the process at shutdown (exit 139 instead of 143). Leave the state first.
+RUN f=/usr/include/websocketpp/transport/asio/endpoint.hpp \
+    && sed -i '/^        m_acceptor->close();$/{N;s/^\(.*\)\n\(        m_state = READY;\)$/\2\n\1/}' "$f" \
+    && grep -A1 '^        m_state = READY;$' "$f" | grep -q 'm_acceptor->close();'
+
 # FFmpeg for feed video (F5): LGPL only (no --enable-gpl, no libx264), just the two H.264 encoders
 # (NVENC, loaded from the NVIDIA driver at run time; OpenH264 on the CPU) and swscale.
 RUN git clone --depth 1 --branch "${NV_CODEC_HEADERS_REF}" https://github.com/FFmpeg/nv-codec-headers.git /tmp/nvh \
