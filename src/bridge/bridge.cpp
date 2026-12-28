@@ -661,6 +661,7 @@ std::string Bridge::statusJson() const
             video["error"] = picojson::value(s.video.error);
             video["frames"] = picojson::value(static_cast<double>(s.video.frames));
             video["slate_frames"] = picojson::value(static_cast<double>(s.video.slateFrames));
+            video["missed_grains"] = picojson::value(static_cast<double>(s.video.missedGrains));
             video["fps"] = picojson::value(s.video.fps);
             video["keyframe_requests"] = picojson::value(static_cast<double>(s.video.keyframeRequests));
             o["video"] = picojson::value(video);
@@ -851,6 +852,15 @@ std::string Bridge::metricsText() const
         {
             m << p << "feed_video_frames_total{port=\"" << esc(s.id) << "\",kind=\"picture\"} " << s.video.frames << "\n";
             m << p << "feed_video_frames_total{port=\"" << esc(s.id) << "\",kind=\"slate\"} " << s.video.slateFrames << "\n";
+        }
+    }
+    m << "# HELP " << p << "feed_video_missed_grains_total Grains of the feed's MXL video that were not there in time or marked invalid.\n# TYPE " << p
+      << "feed_video_missed_grains_total counter\n";
+    for (auto const& s : statuses)
+    {
+        if (s.kind == "feed")
+        {
+            m << p << "feed_video_missed_grains_total{port=\"" << esc(s.id) << "\"} " << s.video.missedGrains << "\n";
         }
     }
     m << "# HELP " << p << "mxl_late_total MXL blocks not read (in: talk input) or not written (out: return) in time.\n# TYPE " << p << "mxl_late_total counter\n";

@@ -8,6 +8,7 @@
 #include "ttm/api.hpp"
 
 #include <atomic>
+#include <condition_variable>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -179,7 +180,18 @@ public:
 
 private:
     struct Channel;
+    // A look-up of the domain that holds a flow (findFlowDomain). It reads files and can take
+    // milliseconds, so searchLoop() does it, not the 10 ms tick.
+    struct Search
+    {
+        int channel = 0;
+        std::string domainId;
+        std::string flowId;
+        std::string current; // the domain folder that is open ("" = none)
+        std::string path;    // the result
+    };
     void run();
+    void searchLoop();
     void tick(std::uint64_t endIndex);
     void openInputs();
 
@@ -197,5 +209,10 @@ private:
     std::atomic<std::uint64_t> ticks_{0};
     std::atomic<std::uint64_t> lateTicks_{0};
     std::int64_t lastOpenMs_ = 0;
+    std::thread searchThread_;
+    std::mutex searchMu_;
+    std::condition_variable searchCv_;
+    std::vector<Search> searches_; // to do
+    std::vector<Search> found_;    // done, for the next tick
 };
 } // namespace ttb
