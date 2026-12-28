@@ -552,7 +552,7 @@ int Bridge::talk(std::string const& key, RestTalk action)
     {
         found = it->second.get();
     }
-    else if (!key.empty() && key.find_first_not_of("0123456789") == std::string::npos)
+    else if (!key.empty() && key.size() <= 3 && key.find_first_not_of("0123456789") == std::string::npos)
     {
         int const n = std::stoi(key);
         for (auto const& [id, port] : ports_)

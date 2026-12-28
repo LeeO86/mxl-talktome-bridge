@@ -11,9 +11,53 @@
 
 namespace ttb::json
 {
+// Whether arrays and objects are nested deeper than anything the bridge reads. picojson parses by
+// recursion without a limit: 100 kB of '[' would overflow the stack and end the process.
+inline bool nestedTooDeep(std::string const& text)
+{
+    int depth = 0;
+    bool inString = false;
+    for (std::size_t i = 0; i < text.size(); ++i)
+    {
+        char const c = text[i];
+        if (inString)
+        {
+            if (c == '\\')
+            {
+                ++i;
+            }
+            else if (c == '"')
+            {
+                inString = false;
+            }
+        }
+        else if (c == '"')
+        {
+            inString = true;
+        }
+        else if ((c == '[' || c == '{') && ++depth > 64)
+        {
+            return true;
+        }
+        else if (c == ']' || c == '}')
+        {
+            --depth;
+        }
+    }
+    return false;
+}
+
 inline picojson::value parse(std::string const& text, std::string* err)
 {
     picojson::value value;
+    if (nestedTooDeep(text))
+    {
+        if (err != nullptr)
+        {
+            *err = "JSON is nested too deep";
+        }
+        return value;
+    }
     auto const message = picojson::parse(value, text);
     if (err != nullptr)
     {

@@ -96,3 +96,17 @@ TEST_CASE("companion productions and users (id + name lists)")
     REQUIRE(users.size() == 2);
     CHECK(users[1].name == "bravo");
 }
+
+TEST_CASE("JSON: deep nesting is refused, brackets in strings do not count")
+{
+    std::string err;
+    CHECK(json::parse(std::string(100'000, '['), &err).is<picojson::null>());
+    CHECK_FALSE(err.empty());
+    json::parse(std::string(64, '[') + std::string(64, ']'), &err);
+    CHECK(err.empty());
+    json::parse(std::string(65, '[') + std::string(65, ']'), &err);
+    CHECK_FALSE(err.empty());
+    auto const text = json::parse("{\"a\":\"\\\"" + std::string(100, '[') + "\"}", &err);
+    CHECK(err.empty());
+    CHECK(json::fieldString(text, "a").size() == 101);
+}

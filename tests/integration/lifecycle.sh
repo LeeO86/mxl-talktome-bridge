@@ -47,6 +47,14 @@ log "ready: node $NODE registered (href $HREF), domain $DOMAIN"
 case "$HREF" in "http://$BRIDGE_IP:"*) ;; *) fail "the node href is not the pod IP: $HREF" ;; esac
 docker run --rm --user 1000:1000 --entrypoint /bin/ls -v "$VOL:/mxl" "$IMAGE" "/mxl/$DOMAIN" >/dev/null || fail "own domain missing while running"
 
+log "bad requests do not end the process"
+$CURL -s -m 3 -o /dev/null -H 'Content-Length: abc' "http://127.0.0.1:$WEB_HOST/livez" || true
+STATUS=$($CURL -s -m 3 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"action":"on"}' \
+  "http://127.0.0.1:$WEB_HOST/api/v1/ports/99999999999999999999/talk" || true)
+[ "$STATUS" = 404 ] || fail "talk on an unknown port number: $STATUS, expected 404"
+[ "$($CURL -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$WEB_HOST/livez")" = 200 ] || fail "the bridge died of a bad request"
+python3 -I http_flood.py "$BRIDGE_IP" 8210 || fail "bad or idle HTTP clients"
+
 log "SIGTERM"
 docker stop -t 20 "$BRIDGE" >/dev/null
 CODE=$(docker inspect -f '{{.State.ExitCode}}' "$BRIDGE")

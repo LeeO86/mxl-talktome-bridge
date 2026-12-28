@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -46,6 +47,8 @@ private:
     struct WsClient;
     void acceptLoop();
     void handle(int fd);
+    // Takes the socket out of requests_ (a stopped or evicted one is no longer in it) and closes it.
+    void closeRequest(int fd);
     void serveWebSocket(WsClient& client);
 
     HttpHandler handler_;
@@ -55,5 +58,8 @@ private:
     std::thread thread_;
     std::mutex clientsMu_;
     std::vector<std::shared_ptr<WsClient>> clients_;
+    std::mutex requestsMu_;
+    std::deque<int> requests_; // open sockets of normal requests, the oldest first
+    std::atomic<int> requestThreads_{0};
 };
 } // namespace ttb
