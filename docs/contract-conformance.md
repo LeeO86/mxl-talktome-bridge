@@ -85,7 +85,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-NMOS-7 | met | `nmos_state.py`: tags on node and device |
 | MF-NMOS-8 | met | `<label>:Return`, `<label>:Talk`, `<label>:Feed video` |
 | MF-NMOS-9 | met | README, Resources (labels) |
-| MF-NMOS-10 | met | `nmos_state.py`: a channel name that another channel has is refused. Deviation: a `bridge.json` that has a name twice still starts, with a warning |
+| MF-NMOS-10 | met | `nmos_state.py`: a channel name that another channel has is refused. Deviation: a `bridge.json` or an import that has a name twice is taken over, with a warning |
 | MF-NMOS-11 | met | `nmos_state.py`: node and registry. Deviation: the web UI does not warn |
 | MF-NMOS-12 | met | the ports follow from `CHANNELS` |
 | MF-NMOS-13 | met | README, Settings |
@@ -132,7 +132,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 
 | Id | Status | Evidence |
 | --- | --- | --- |
-| MF-SHD-1 | met | `lifecycle.sh`: exit 143, node and domain gone in time, also with a TalkToMe that does not answer; the feed video is released before the NMOS DELETE |
+| MF-SHD-1 | met | `lifecycle.sh`: exit 143, node and domain gone in time, also with a TalkToMe that does not answer; the feed video is released before the NMOS DELETE. `feed_video_hang.sh`: the node goes also when media threads hang |
 | MF-SHD-2 | met | `removeOwnDomain` reads the id again and refuses when another domain is inside or another process writes a flow; unit test, `own_domain_overlap.sh` |
 | MF-SHD-3 | met | no child processes; the TalkToMe calls end with the time limit |
 | MF-SHD-4 | met | the time limit ends the process. A registry that hangs is not tested |

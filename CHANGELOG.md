@@ -27,10 +27,14 @@ wrong log level ends the start.
   whole number above 0 (`200ms`, `0`).
 - **A wrong `LOG_LEVEL` ends the start with 78**, for example `critical`, `notice` or `5`. Before,
   it counted as `info`. Capital letters and spaces around the word are fine.
-- **Two channels can no longer get the same name.** `PUT /api/v1/settings` and the import answer 400 for a
-  label that another channel has (an empty label is `Channel N`), and for one longer than 256 bytes. A
-  `bridge.json` that already has a name twice still starts and keeps running, with the warning
-  `channel_name_duplicate` in the log and a mark in the web UI.
+- **Two channels can no longer get the same name.** `PUT /api/v1/settings` answers 400 for a label that
+  another channel has (an empty label is `Channel N`). A `bridge.json` or an import that has a name twice
+  is still taken over, with the warning `channel_name_duplicate` in the log and a mark in the web UI. A
+  new label longer than 256 bytes gets 400 everywhere.
+- **A settings change that cannot be saved is refused with 500 and not used.** Before, it got 400 and was
+  used until the next restart. This is seen with a state directory that is full or read-only.
+- **`PUT /api/v1/settings` and the import change only the channels they name.** Before, the label, the
+  input channels and `no_input` of all others went back to the defaults.
 - **No more image tags `X.Y`, `X` and `latest`.** Use the full version or the digest. The existing ones
   stay where they are.
 
@@ -54,10 +58,9 @@ wrong log level ends the start.
 - The flow of a sender that is off, left on the disk by a killed run, is removed at the start (log
   `return_flow_left_removed`); never one that another process writes.
 - Domain ids are compared as UUIDs: capital letters do not make another id.
-- A settings change from the web UI or the API that cannot be saved is refused and not used. Before, it
-  was used until the next restart.
 - On SIGTERM the feed video and its MXL reader stop before the node is deregistered. Before, they
-  stopped beside it.
+  stopped beside it. A media thread that hangs holds up the NMOS DELETE for 3 s at most; the own MXL
+  domain can then stay on the disk.
 
 ## [1.2.0] - 2026-12-28
 

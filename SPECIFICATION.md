@@ -282,6 +282,7 @@ written elsewhere except the own MXL domain.
   the MXL readers and writers; NMOS DELETE; remove only the own output domain
   (with `MXL_CLEANUP_ON_EXIT`); exit 143. The disconnect from TalkToMe runs in
   parallel: a TalkToMe that does not answer must not stop the other steps.
+  Nor must a media thread that hangs: the NMOS DELETE waits for it 3 s at most.
 - `/livez`: 200 while the process and its media threads run, 503 when one has not
   moved for 10 s. `/readyz`: 200 when the return flows (of the senders that are on)
   exist and the node was registered once since the start (checked through the

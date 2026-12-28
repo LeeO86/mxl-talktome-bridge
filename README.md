@@ -148,7 +148,8 @@ bridge looks a name up once per transport.
 On SIGTERM, within `SHUTDOWN_TIMEOUT_S`: the media stops and the MXL readers and writers are
 released (talk audio, returns and feed video), the NMOS node is deregistered, the own output domain is removed (with
 `MXL_CLEANUP_ON_EXIT`), and the process ends with 143. The TalkToMe sessions are closed at the same
-time, so a TalkToMe that does not answer cannot leave the node or the domain behind.
+time, so a TalkToMe that does not answer cannot leave the node or the domain behind. A media thread
+that hangs is waited for at most 3 s before the node is deregistered; the own domain can then stay.
 
 ## API
 
@@ -163,7 +164,7 @@ time, so a TalkToMe that does not answer cannot leave the node or the domain beh
 | `GET /api/v1/nmos` | NMOS node, device, domain and resource ids |
 | `POST /api/v1/ports/{n}/talk` | Body `{"action":"on"\|"off"\|"latch"}`. `{n}` is a port id (`user-12`) or the channel number of the port's input. 404 unknown port, 409 feed port |
 | `GET /api/v1/settings` | The settings (`bridge.json` without secrets) |
-| `PUT /api/v1/settings` | Changes labels, `audio_channels`, `no_input`, `exclude_own_ports` and `tally` (keys left out stay as they are). 400 and no change for a label that another channel has or that is longer than 256 bytes |
+| `PUT /api/v1/settings` | Changes labels, `audio_channels`, `no_input`, `exclude_own_ports` and `tally` (keys left out stay as they are). Only the channels in the request change. 400 for a label that another channel has or that is longer than 256 bytes, 500 when it cannot be saved; nothing changes then |
 | `GET /api/v1/config/export` | One JSON document with the settings, `secrets_included: false` |
 | `POST /api/v1/config/import` | Restores an export (settings only; IS-05 state and secrets are not taken from it). Keys left out stay as they are. It is not refused while ports talk and takes effect at once |
 | `PUT /api/v1/talktome/api-key` | Body `{"api_key":"…"}`: sets the key when it does not come from the environment (write-only) |
@@ -402,8 +403,8 @@ of shared memory. A return flow never changes its format, so no setting changes 
 Labels, for a channel with the label `L` (changing the label changes them, planned connections use
 them): sender `L TalkToMe return`, receivers `L to TalkToMe (audio)` and
 `L to TalkToMe (feed video)`; group hints `L:Return`, `L:Talk`, `L:Feed video`. Give every channel its
-own label, otherwise these are not unique: the bridge refuses a name that another channel has (an empty
-label counts as `Channel N`). A `bridge.json` that already has a name twice still starts, with the
+own label, otherwise these are not unique: the settings API refuses a name that another channel has (an empty
+label counts as `Channel N`). A `bridge.json` or an import that has a name twice is taken over, with the
 warning `channel_name_duplicate` in the log and a mark in the web UI.
 
 Measured with `docker stats` on an Intel Xeon Gold 6136 (3.0 GHz), 100 % = one thread; the writers of
