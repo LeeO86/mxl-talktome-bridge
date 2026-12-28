@@ -91,6 +91,10 @@ int main()
         std::cerr << "mxl-talktome-bridge: " << error << "\n";
         return 78;
     }
+    for (auto const& names : duplicateNames(store.get()))
+    {
+        log::warn("channel_name_duplicate", {{"channels", names}, {"detail", "give each channel its own label: their NMOS labels and group hints are the same"}});
+    }
     auto const ids = makeNmosIds(env.nmosSeed);
     if (env.mxlOutputDomainId.empty())
     {

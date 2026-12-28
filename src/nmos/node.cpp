@@ -220,7 +220,7 @@ void applyPlatformTags(nmos::resource& resource, std::string const& tagsJson)
 
 std::string channelLabel(ChannelSettings const& c)
 {
-    return c.label.empty() ? "Channel " + std::to_string(c.number) : c.label;
+    return channelName(c);
 }
 } // namespace
 

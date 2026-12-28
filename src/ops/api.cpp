@@ -69,8 +69,9 @@ bool applySettingsDocument(SettingsStore& store, std::string const& body, int ch
     bool const hasChannels = json::has(root, "channels");
     bool const hasTally = json::has(root, "tally");
     bool const hasExclude = json::has(root, "exclude_own_ports");
-    return store.update(
+    return store.tryUpdate(
         [&](BridgeSettings& s) {
+            auto const before = s;
             if (hasExclude)
             {
                 s.excludeOwnPorts = parsed.excludeOwnPorts;
@@ -96,6 +97,7 @@ bool applySettingsDocument(SettingsStore& store, std::string const& body, int ch
                 s.tallyProductionId = parsed.tallyProductionId;
                 s.tally = parsed.tally;
             }
+            return labelError(before, s);
         },
         error);
 }

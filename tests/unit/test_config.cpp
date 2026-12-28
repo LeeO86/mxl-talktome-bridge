@@ -139,6 +139,64 @@ TEST_CASE("settings store: a failed save keeps the good file, a start with a kno
     ::rmdir(dir);
 }
 
+TEST_CASE("channel names: a new duplicate is refused, one that is there stays")
+{
+    auto named = [](std::vector<std::string> const& labels) {
+        BridgeSettings s;
+        for (auto const& label : labels)
+        {
+            ChannelSettings c;
+            c.number = static_cast<int>(s.channels.size()) + 1;
+            c.label = label;
+            s.channels.push_back(c);
+        }
+        return s;
+    };
+    CHECK(labelError(named({"A", "B", ""}), named({"B", "A", ""})).empty());
+    CHECK(labelError(named({"A", "B"}), named({"A", "A"})) == "channel 2: channel 1 already has the name \"A\"");
+    CHECK_FALSE(labelError(named({"A", "B"}), named({"A", " A "})).empty());
+    // An empty label is "Channel N".
+    CHECK_FALSE(labelError(named({"A", ""}), named({"Channel 2", ""})).empty());
+    // Two channels have the same name from before: everything else can be changed.
+    CHECK(labelError(named({"A", "A", "B"}), named({"A", "A", "C"})).empty());
+    CHECK(labelError(named({"A", "A", "B"}), named({"A", "D", "B"})).empty());
+    CHECK_FALSE(labelError(named({"A", "A", "B"}), named({"A", "A", "A"})).empty());
+    CHECK_FALSE(labelError(named({"A", "A"}), named({"B", "B"})).empty());
+
+    CHECK(duplicateNames(named({"A", "B", ""})).empty());
+    CHECK(duplicateNames(named({"A", "B", "A", "Channel 5", ""})) == std::vector<std::string>{"1, 3: A", "4, 5: Channel 5"});
+
+    CHECK(labelError(named({""}), named({std::string(256, 'x')})).empty());
+    CHECK_FALSE(labelError(named({""}), named({std::string(257, 'x')})).empty());
+    CHECK(labelError(named({std::string(257, 'x')}), named({std::string(257, 'x')})).empty());
+}
+
+TEST_CASE("settings store: a change from the API counts only when it is allowed and saved")
+{
+    char dir[] = "/tmp/ttb-store-XXXXXX";
+    REQUIRE(::mkdtemp(dir) != nullptr);
+    auto const file = std::string(dir) + "/bridge.json";
+    auto const blocked = file + ".tmp";
+    std::string error;
+    SettingsStore store(dir, 1);
+    REQUIRE(store.load(&error));
+    auto label = [&store](std::string const& text, std::string const& refuse) {
+        std::string why;
+        bool const ok = store.tryUpdate([&](BridgeSettings& s) { s.channels[0].label = text; return refuse; }, &why);
+        return ok ? std::string("saved") : why;
+    };
+    CHECK(label("one", "") == "saved");
+    CHECK(label("two", "no") == "no");
+    CHECK(store.get().channels[0].label == "one");
+    REQUIRE(::mkdir(blocked.c_str(), 0755) == 0);
+    CHECK(label("three", "") != "saved");
+    CHECK(store.get().channels[0].label == "one");
+
+    ::rmdir(blocked.c_str());
+    ::unlink(file.c_str());
+    ::rmdir(dir);
+}
+
 TEST_CASE("yes/no settings and the log level take only known words")
 {
     for (auto const& [text, value] : EnvLookup{{"true", "1"}, {"1", "1"}, {"Yes", "1"}, {"ON", "1"}, {"false", ""}, {"0", ""}, {"no", ""}, {"Off", ""}})

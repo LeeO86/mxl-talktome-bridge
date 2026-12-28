@@ -214,12 +214,31 @@ def main():
     http(WEB + "/api/v1/config/import", "POST", exported)
     senders("after an import (it does not switch a sender)", off=[2])
 
-    print("- killed and started again")
+    print("- channel names")
+    def rename(first, second, path="/api/v1/settings", method="PUT", wrap=lambda s: s):
+        return http(WEB + path, method, wrap({"channels": [{"number": 1, "label": first}, {"number": 2, "label": second}]}))
+
+    def names():
+        return [c["label"] for c in http(WEB + "/api/v1/settings")[1]["channels"]]
+
+    check(rename("IFB 1", "IFB 2")[0] == 200, "two names")
+    for code, body in (rename("IFB 1", "IFB 1"), rename("Channel 2", ""), rename("IFB 2", "IFB 2", "/api/v1/config/import", "POST", lambda s: {"settings": s})):
+        check(code == 400 and "already has the name" in str(body), "a name that another channel has is refused", (code, body))
+    check(names() == ["IFB 1", "IFB 2"], "and nothing changed", names())
+    check(rename("IFB 2", "IFB 1")[0] == 200 and rename("IFB 1", "IFB 2")[0] == 200, "two names can be swapped")
+
+    print("- killed and started again, with a file that has the same name twice")
+    docker("exec", BRIDGE, "sed", "-i", "s/IFB 1/IFB 2/", "/config/bridge.json")
     docker("kill", "-s", "KILL", BRIDGE)
     docker("start", BRIDGE)
     wait(lambda: http(WEB + "/readyz")[0] == 200, 20)
     again = {(r["what"], r["channel"]): r["id"] for r in http(WEB + "/api/v1/nmos")[1]["resources"]}
     check(again == ids, "all ids are the same")
+    check(names() == ["IFB 2", "IFB 2"], "the same names twice still start", names())
+    log = subprocess.run(["docker", "logs", BRIDGE], capture_output=True, text=True).stderr
+    check('"channel_name_duplicate","channels":"1, 2: IFB 2"' in log, "with a warning")
+    check(rename("IFB 2", "IFB 2")[0] == 200, "other settings can be changed")
+    check(rename("IFB 1", "IFB 2")[0] == 200, "and one of the names")
     receivers("after a kill")
     senders("after a kill", off=[2])
     switch(2, True)

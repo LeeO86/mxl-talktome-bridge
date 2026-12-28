@@ -247,7 +247,7 @@ void Bridge::settingsChanged()
     {
         MediaEngine::ChannelFlows f;
         f.number = c.number;
-        f.label = c.label.empty() ? "Channel " + std::to_string(c.number) : c.label;
+        f.label = channelName(c);
         f.returnFlowId = ids_.returnFlow(c.number);
         f.returnOn = c.returnEnabled;
         f.audioChannels = c.audioChannels;
