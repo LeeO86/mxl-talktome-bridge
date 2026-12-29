@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-29
+
 A controller can switch a return sender off and on, `/livez` sees a media thread that hangs, and a
 wrong log level ends the start.
 
