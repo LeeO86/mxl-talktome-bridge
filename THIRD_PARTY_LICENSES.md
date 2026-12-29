@@ -24,7 +24,7 @@ What the container image ships beside the bridge itself (MIT, `LICENSE`). Writte
 | Boost headers (in nmos-cpp) | 1.83.0-2.1ubuntu3.3 | BSL-1.0 | https://www.boost.org | `boost` |
 | nv-codec-headers (in FFmpeg) | n12.2.72.0 | MIT | https://github.com/FFmpeg/nv-codec-headers | `nv-codec-headers` |
 | Vue (in the web UI) | 3.5.47 | MIT | https://github.com/vuejs/core | `vue` |
-| mxl-talktome-bridge | 1.2.0 | MIT | https://github.com/LeeO86/mxl-talktome-bridge | `mxl-talktome-bridge` |
+| mxl-talktome-bridge | 1.3.0 | MIT | https://github.com/LeeO86/mxl-talktome-bridge | `mxl-talktome-bridge` |
 
 ## Ubuntu packages
 
