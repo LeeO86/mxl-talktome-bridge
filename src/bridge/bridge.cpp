@@ -239,6 +239,8 @@ std::vector<InventoryChannel> Bridge::inventory() const
 
 void Bridge::settingsChanged()
 {
+    // The web API and IS-05 call this from their own threads: the newest state must win.
+    std::lock_guard const lock(settingsMu_);
     auto const settings = store_.get();
     std::vector<MediaEngine::ChannelFlows> flows;
     for (auto const& c : settings.channels)
@@ -247,6 +249,7 @@ void Bridge::settingsChanged()
         f.number = c.number;
         f.label = c.label.empty() ? "Channel " + std::to_string(c.number) : c.label;
         f.returnFlowId = ids_.returnFlow(c.number);
+        f.returnOn = c.returnEnabled;
         f.audioChannels = c.audioChannels;
         f.audioDomainId = c.audioDomainId;
         f.audioFlowId = c.audioFlowId;
@@ -687,12 +690,14 @@ std::string Bridge::statusJson() const
         o["audio_flow_id"] = picojson::value(c.audioFlowId);
         o["video_flow_id"] = picojson::value(c.videoFlowId);
         o["return_flow_id"] = picojson::value(ids_.returnFlow(c.number));
+        o["return_enabled"] = picojson::value(c.returnEnabled);
         o["video_source_id"] = picojson::value(videoSourceId(settings.bridgeId, c.number));
         if (auto const* st = engine_->channelStats(c.number))
         {
             o["input_open"] = picojson::value(st->inputOpen.load());
             o["late_in"] = picojson::value(static_cast<double>(st->lateIn.load()));
             o["late_out"] = picojson::value(static_cast<double>(st->lateOut.load()));
+            o["return_blocks"] = picojson::value(static_cast<double>(st->blocksOut.load()));
             o["return_db"] = picojson::value(st->returnDb.load());
         }
         channels.emplace_back(o);
@@ -880,6 +885,11 @@ std::string Bridge::metricsText() const
             m << p << "mxl_late_total{channel=\"" << c.number << "\",direction=\"in\"} " << st->lateIn.load() << "\n";
             m << p << "mxl_late_total{channel=\"" << c.number << "\",direction=\"out\"} " << st->lateOut.load() << "\n";
         }
+    }
+    m << "# HELP " << p << "sender_enabled 0 when IS-05 switched the NMOS sender off (its flow is not written), else 1.\n# TYPE " << p << "sender_enabled gauge\n";
+    for (auto const& c : store_.get().channels)
+    {
+        m << p << "sender_enabled{channel=\"" << c.number << "\",sender=\"return\"} " << (c.returnEnabled ? 1 : 0) << "\n";
     }
     auto const t = tally_.snapshot();
     m << "# TYPE " << p << "tally_refused_total counter\n";

@@ -3,6 +3,7 @@
 #include "bridge/bridge.hpp"
 #include "config/store.hpp"
 #include "nmos/node.hpp"
+#include "util/heartbeat.hpp"
 #include "util/jsonutil.hpp"
 #include "util/logging.hpp"
 #include "util/net.hpp"
@@ -109,7 +110,9 @@ HttpResponse Api::handle(HttpRequest const& r)
     auto const& path = r.path;
     if (path == "/livez")
     {
-        return text(200, "ok\n");
+        // 503 when a media thread hangs: only a restart helps. Nothing external counts here.
+        auto const stalled = Heartbeat::stalled();
+        return stalled.empty() ? text(200, "ok\n") : text(503, "media thread not moving for 10 s: " + stalled + "\n");
     }
     if (path == "/readyz")
     {

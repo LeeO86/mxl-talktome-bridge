@@ -3,6 +3,7 @@
 #include "util/jsonutil.hpp"
 #include "util/logging.hpp"
 #include "util/net.hpp"
+#include "util/uuid.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -103,7 +104,7 @@ std::string findFlowDomain(std::string const& root, std::string const& domainId,
     for (auto const& domain : scanDomains(root))
     {
         FlowFileId file;
-        if ((domainId.empty() || domain.id == domainId) && flowFileId(domain.path, flowId, &file))
+        if ((domainId.empty() || sameId(domain.id, domainId)) && flowFileId(domain.path, flowId, &file))
         {
             holders.push_back(domain);
         }

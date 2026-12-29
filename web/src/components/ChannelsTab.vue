@@ -71,7 +71,10 @@ async function apply() {
             <span v-else class="muted">not connected</span>
           </td>
           <td><IdCode :id="statusOf(c.number).video_flow_id || null" /></td>
-          <td><IdCode :id="statusOf(c.number).return_flow_id" /></td>
+          <td class="nowrap">
+            <IdCode :id="statusOf(c.number).return_flow_id" />
+            <Pill v-if="statusOf(c.number).return_enabled === false" text="off by NMOS" kind="warn" />
+          </td>
           <td><Level :value="statusOf(c.number).return_db ?? -120" label="return" /></td>
           <td class="num">{{ num(statusOf(c.number).late_in) }} / {{ num(statusOf(c.number).late_out) }}</td>
           <td class="small">{{ portsOn(c.number).join(", ") || "–" }}</td>
@@ -81,7 +84,7 @@ async function apply() {
     <p class="note">
       In TalkToMe each channel is the input device <code>MXL n (MXL to TalkToMe)</code>, the output device <code>MXL n (TalkToMe to MXL)</code> and
       the video source <code>MXL n video (MXL)</code>. On the MXL side connect the channel's receivers with IS-05 (NMOS tab); the return flow
-      is always written (silence when nobody talks). "Pause the producer": while the input flow is missing the port does not talk.
+      is always written (silence when nobody talks), unless NMOS switched its sender off (<code>master_enable</code> false). "Pause the producer": while the input flow is missing the port does not talk.
     </p>
   </div>
 </template>

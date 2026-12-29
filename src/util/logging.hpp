@@ -17,6 +17,8 @@ enum class LogLevel
 class log
 {
 public:
+    // "warning" and "trace" are taken as "warn" and "debug"; another name is not a level.
+    static bool isLevel(std::string const& name);
     static void setLevel(std::string const& name);
     static void setLevel(LogLevel level);
     static LogLevel level();

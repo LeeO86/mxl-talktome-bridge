@@ -71,6 +71,7 @@ RUN git clone --depth 1 --branch "${NV_CODEC_HEADERS_REF}" https://github.com/FF
         --enable-encoder=h264_nvenc,libopenh264 \
     && make -j"$(nproc)" && make install \
     && grep -q 'FFMPEG_LICENSE "LGPL version 2.1 or later"' config.h \
+    && cp LICENSE.md COPYING.LGPLv2.1 /opt/ffmpeg/ \
     && rm -rf /tmp/ffmpeg /tmp/nvh
 
 COPY . /src
@@ -80,6 +81,8 @@ RUN PKG_CONFIG_PATH=/opt/ffmpeg/lib/pkgconfig cmake -S /src -B /src/build -G Nin
         -DTTB_WITH_NMOS=ON -DNMOS_CPP_DIR=/opt/nmos-cpp/Development -DTTB_USE_PREBUILT_WEBUI=ON \
     && cmake --build /src/build -j"$(nproc)" \
     && /src/build/unit-tests
+COPY --from=webui /web/node_modules/vue/LICENSE /web/node_modules/vue/package.json /tmp/vue/
+RUN FFMPEG_REF="${FFMPEG_REF}" NV_CODEC_HEADERS_REF="${NV_CODEC_HEADERS_REF}" /src/docker/licenses.sh texts /licenses
 
 FROM ubuntu:24.04 AS runtime
 ARG VCS_REF=unknown
@@ -94,6 +97,11 @@ COPY --from=build /opt/ffmpeg/lib/ /usr/local/lib/
 COPY --from=build /src/build/mxl-talktome-bridge /usr/local/bin/mxl-talktome-bridge
 # Test helper for the acceptance tests (tone bursts into and out of MXL flows).
 COPY --from=build /src/build/ttb-flow-tool /usr/local/bin/ttb-flow-tool
+# The list of everything the image ships, and the licence texts of what is not an Ubuntu package.
+COPY --from=build /licenses/ /usr/share/doc/
+RUN --mount=type=bind,source=docker/licenses.sh,target=/licenses.sh \
+    (cat /usr/share/doc/components.md && bash /licenses.sh packages) > /usr/share/doc/mxl-talktome-bridge/THIRD_PARTY_LICENSES.md \
+    && rm /usr/share/doc/components.md
 RUN ldconfig \
     && if ! getent passwd 1000 >/dev/null; then \
          useradd --uid 1000 --no-create-home --shell /usr/sbin/nologin mxl; \

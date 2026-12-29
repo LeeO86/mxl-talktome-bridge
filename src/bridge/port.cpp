@@ -431,7 +431,7 @@ void Port::startVideo(std::string const& session, TtmPort const& config)
         ctx_.api->deleteVideo(session);
         return;
     }
-    auto video = std::make_unique<FeedVideo>(ctx_.env, [this, channel] { return ctx_.videoFlow(channel); });
+    auto video = std::make_unique<FeedVideo>(ctx_.env, config.id, [this, channel] { return ctx_.videoFlow(channel); });
     video->start({transport.value->ip, transport.value->port, transport.value->payloadType, transport.value->ssrc});
     // The producer starts paused: resume it once RTP flows (the transport learns our address from
     // the first packets, comedia).

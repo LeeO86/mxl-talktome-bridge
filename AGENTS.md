@@ -18,7 +18,8 @@ Instructions for coding agents working on `mxl-talktome-bridge`.
   `.github/workflows/ci.yaml` and `src/version.hpp` only.
 - All media-path time is TAI. The talk path's RTP timestamp is the MXL sample index (48 kHz).
 - The media engine thread (`src/bridge/media.cpp`) must not block: no HTTP, no logging per packet,
-  no locks held across I/O. Control work happens on the port threads.
+  no locks held across I/O. Control work happens on the port threads; the look-up of flows and the
+  opening and releasing of return flows on the engine's helper thread.
 - Never put the API key or the bridge token into `bridge.json`, a log line, the API or an export.
 - Metric names, env names, the API and `bridge.json` are public interfaces: a change needs a
   CHANGELOG entry.
@@ -31,7 +32,10 @@ Instructions for coding agents working on `mxl-talktome-bridge`.
 docker build --target build -f docker/Dockerfile -t ttb-build .   # compile + unit tests
 docker build -f docker/Dockerfile -t mxl-talktome-bridge:dev .     # runtime image
 tests/integration/lifecycle.sh mxl-talktome-bridge:dev             # start, ready, SIGTERM, cleanup
-tests/integration/nmos_state.py mxl-talktome-bridge:dev            # /readyz, IS-04/IS-05 state, restart
+tests/integration/nmos_state.py mxl-talktome-bridge:dev            # /readyz, IS-04/IS-05 state, senders off and on, restart
+tests/integration/start_errors.sh mxl-talktome-bridge:dev          # wrong settings end the start with 78
+tests/integration/liveness.sh mxl-talktome-bridge:dev              # /livez, also with an audio thread that hangs
+tests/integration/feed_video_hang.sh mxl-talktome-bridge:dev       # a feed video thread that hangs
 tests/integration/talktome.sh mxl-talktome-bridge:dev              # §9 against a TalkToMe container
 tests/integration/own_domain_overlap.sh mxl-talktome-bridge:dev    # two instances with the same settings
 tests/integration/reopen.sh mxl-talktome-bridge:dev                # MXL source flows paused, deleted, replaced

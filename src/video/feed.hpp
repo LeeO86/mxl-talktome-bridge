@@ -47,7 +47,8 @@ public:
     // `source` returns the channel's IS-05 video connection: {domain id, flow id} ("" = none).
     using SourceFn = std::function<std::pair<std::string, std::string>()>;
 
-    FeedVideo(EnvConfig const& env, SourceFn source);
+    // `port` names the thread for /livez.
+    FeedVideo(EnvConfig const& env, std::string const& port, SourceFn source);
     ~FeedVideo();
     FeedVideo(FeedVideo const&) = delete;
     FeedVideo& operator=(FeedVideo const&) = delete;

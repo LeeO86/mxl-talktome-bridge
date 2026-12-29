@@ -104,7 +104,7 @@ TalkToMe).
 | F1 | **One instance = one TalkToMe bridge** with a stable bridge id kept in the state directory. It announces an inventory of virtual devices, one per configured channel (`mxl:<n>:in`, `mxl:<n>:out`, stereo, 48 kHz) |
 | F2 | **Ports and provisioning:** TalkToMe's admin assigns ports to users or feeds (v1). Each user port needs a **dedicated** TalkToMe user (a new session of a user ends its other logins) |
 | F3 | **User port, MXL → TalkToMe:** an NMOS IS-05 audio receiver; reads an MXL audio flow (float32 48 kHz; mono, or a stereo pair picked by channel index from a multichannel flow) and talks it into TalkToMe as Opus |
-| F4 | **User port, TalkToMe → MXL:** an NMOS IS-04/IS-05 audio sender with its own MXL flow: the **mixed return** of everything the port hears (stereo, 48 kHz). The flow is always written (silence when nobody talks) |
+| F4 | **User port, TalkToMe → MXL:** an NMOS IS-04/IS-05 audio sender with its own MXL flow: the **mixed return** of everything the port hears (stereo, 48 kHz). The flow is always written (silence when nobody talks) while its sender is on; IS-05 `master_enable: false` stops the writing and releases the flow, `true` starts it again with the same id (BCP-007-03), kept over a restart |
 | F5 | **Feed port:** an audio receiver and an optional video receiver; MXL video (e.g. 1080p50 or 1080i25 v210) becomes TalkToMe feed video (scaled to 1280×720, H.264 Constrained Baseline, 25 fps from 50p, about 2.4 Mbit/s, GOP about 1 s) |
 | F6 | **Mix-minus:** the server never sends a port its own producer; an option excludes the bridge's other ports from a port's return. The mix: sum × target volume × gain, then a soft clip |
 | F7 | **Talk control:** TalkToMe's trigger mode per port (always on, audio level, external via the companion API) and, in addition, the bridge's own REST call `POST /api/v1/ports/{n}/talk` (on, off, latch), OR-ed; talk-on is confirmed (unmute, resume, talk state; rolled back on failure) |
@@ -250,7 +250,7 @@ release.)*
 | `NMOS_DNS_SD` | `false` switches off browsing and mDNS |
 | `MXL_DOMAIN_SCAN_PATH` | Default `/Volumes/mxl`; inputs and mirrors below it |
 | `MXL_OUTPUT_DOMAIN_DIR`, `MXL_OUTPUT_DOMAIN_ID` | Own output domain, created if missing; an existing `domain_def.json` with another id is an error and is never overwritten |
-| `MXL_HISTORY_DURATION` | MXL history of the own flows |
+| `MXL_HISTORY_DURATION`, `MXL_HISTORY_DURATION_NS` | MXL history of the own flows (ms; ns): one setting with two names |
 | `MXL_CLEANUP_ON_EXIT` | Remove the own output domain on exit (the platform sets true) |
 | `SHUTDOWN_TIMEOUT_S` | Default 10 |
 | `TSL_ENABLE`, `TSL_UDP_PORT`, `TSL_TCP_PORT` | Tally consumer (F12); TSL 5.0, index-based, 0-based (`first_index: 0`) |
@@ -261,10 +261,12 @@ never exported), the proxy settings of §6, `TALKTOME_EVENTS`,
 `TALKTOME_POLL_MS`, the local RTP receive port pool (`RTP_PORT_MIN`,
 `RTP_PORT_MAX`) and the bridge name. The README has the full settings table.
 
-**11.3 State:** one state directory `CONFIG_DIR` (default `/config`), nothing
+**11.3 State:** one state directory `CONFIG_DIR` (or `STATE_DIR`, the same setting;
+default `/config`), nothing
 written elsewhere except the own MXL domain.
 
-- `bridge.json`: bridge id, settings, port options, tally mappings. The
+- `bridge.json`: bridge id, settings, port options, tally mappings, the IS-05
+  state of the receivers and return senders. The
   platform's state store saves and restores it, so it never holds the token
   or the API key.
 - `bridge-token`: the per-bridge token, mode 0600, never exported. A lost
@@ -280,7 +282,8 @@ written elsewhere except the own MXL domain.
   the MXL readers and writers; NMOS DELETE; remove only the own output domain
   (with `MXL_CLEANUP_ON_EXIT`); exit 143. The disconnect from TalkToMe runs in
   parallel: a TalkToMe that does not answer must not stop the other steps.
-- `/livez`: the process is alive. `/readyz`: 200 when the return flows
+- `/livez`: 200 while the process and its media threads run, 503 when one has not
+  moved for 10 s. `/readyz`: 200 when the return flows (of the senders that are on)
   exist and the node was registered once since the start (checked through the
   Query API); 503 with a reason before that. The state of TalkToMe, the ports
   and a registry lost later are in the body and in `/metrics` only.
@@ -288,8 +291,8 @@ written elsewhere except the own MXL domain.
   NVIDIA runtime.
 - OCI labels `org.opencontainers.image.source`, `.revision`, `.licenses` and
   `io.dmf.mxl.revision`.
-- Image tags: `git-<sha7>` and `nightly-dev` from main; `X.Y.Z`, `X.Y`, `X`
-  from a `vX.Y.Z` tag; never moved. A tag also creates the GitHub release
+- Image tags: `git-<sha7>` and `nightly-dev` from main; `X.Y.Z`
+  from a `vX.Y.Z` tag, built after all tests passed; never moved. A tag also creates the GitHub release
   with the CHANGELOG section and the image digest.
 - `deploy/` example: pod network, the standard env, probes on `/livez` and
   `/readyz`, `terminationGracePeriodSeconds` greater than

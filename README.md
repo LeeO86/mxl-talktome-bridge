@@ -37,7 +37,8 @@ server-sent events) and plain RTP with Opus, not WebRTC. `SPECIFICATION.md` is t
   (`POST /api/v1/ports/{n}/talk`). Feed ports always send.
 - **Timing.** Every 10 ms (on the TAI clock) the bridge reads each channel's MXL input, encodes it
   as Opus and sends it, receives each talker's RTP into its own jitter buffer, mixes, and writes
-  each return flow. The return flow is always written (silence when nobody talks). In the
+  each return flow. The return flow is always written (silence when nobody talks), unless NMOS
+  switched its sender off (see [NMOS senders](#nmos-senders)). In the
   acceptance test the delay from an MXL flow through TalkToMe into another port's return is about
   55–65 ms (median).
 - **Robustness.** TalkToMe restarts, lost sessions, refused tokens and broken event streams are
@@ -74,14 +75,14 @@ the mix-minus option and the tally mapping can also be changed in the web UI or 
 | `NMOS_DNS_SD` | `false` | `false` switches DNS-SD browsing and mDNS off |
 | `MXL_DOMAIN_SCAN_PATH` | `/Volumes/mxl` | MXL root; input flows are looked up below it |
 | `MXL_OUTPUT_DOMAIN_ID` | from `NMOS_SEED` | Own output domain id |
-| `MXL_OUTPUT_DOMAIN_DIR` | `<scan path>/<domain id>` | Own output domain; created if missing, never overwritten when it belongs to another id |
-| `MXL_HISTORY_DURATION` | `200` (ms) | History of the own flows (ms, or with an `s` suffix) |
+| `MXL_OUTPUT_DOMAIN_DIR` | `<scan path>/<domain id>` | Own output domain; created if missing. When its `domain_def.json` has another id, the start ends with 78 and nothing is written there |
+| `MXL_HISTORY_DURATION` or `MXL_HISTORY_DURATION_NS` | `200` (ms) | History of the own flows: in ms (or with an `s` suffix), or in whole nanoseconds. Written into the domain's `options.json` when that file is made |
 | `MXL_CLEANUP_ON_EXIT` | `false` | Remove the own output domain on exit; it stays when another instance still writes in it |
 | `SHUTDOWN_TIMEOUT_S` | `10` | Time limit for the shutdown |
 | `TSL_ENABLE` | `false` | Tally consumer on |
 | `TSL_UDP_PORT`, `TSL_TCP_PORT` | `8930`, `8931` | TSL 5.0 ports (TCP with DLE/STX framing) |
-| `CONFIG_DIR` | `/config` | State directory (`bridge.json`, `bridge-token`) |
-| `LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` |
+| `CONFIG_DIR` or `STATE_DIR` | `/config` | State directory (`bridge.json`, `bridge-token`) |
+| `LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug`; another word ends the start with 78 |
 | `TALKTOME_URL` | empty | TalkToMe's base URL, e.g. `https://talktome.example:8443` |
 | `TALKTOME_API_KEY` | empty | TalkToMe's companion API key; only needed for the first announce |
 | `TALKTOME_API_KEY_FILE` | empty | File with the API key (a mounted secret); wins over `TALKTOME_API_KEY` |
@@ -98,6 +99,9 @@ the mix-minus option and the tally mapping can also be changed in the web UI or 
 | `TALK_READ_OFFSET_MS` | `30` | How far behind TAI now the talk path reads its MXL input |
 | `VIDEO_ENCODER` | `auto` | `auto` (NVENC, else OpenH264), `nvenc`, `cpu` (OpenH264) |
 | `VIDEO_BITRATE_KBPS` | `2400` | Feed video bit rate |
+
+Yes/no settings take `true`/`false`, `1`/`0`, `yes`/`no` and `on`/`off` in any case; another value ends
+the start with 78. Where a setting has two names, both set to different values also end it with 78.
 
 **Secrets.** The API key is read from the environment, the key file, or (when neither is set) a
 key entered in the web UI, which is kept in `CONFIG_DIR/talktome-api-key` (mode 0600). TalkToMe
@@ -150,12 +154,12 @@ time, so a TalkToMe that does not answer cannot leave the node or the domain beh
 
 | Method and path | Meaning |
 | --- | --- |
-| `GET /livez` | 200 while the process runs |
+| `GET /livez` | 200 while the process and its media threads run. 503 with the name of the thread when the audio thread or a feed video thread has not moved for 10 s (also in the log: `media_thread_stalled`): only a restart helps then. A missing TalkToMe, registry or input never causes it |
 | `GET /readyz` | 200 when the MXL return flows exist and the node was registered once since the start (with a registry); before that 503 with `reason`. It does not wait for TalkToMe or for inputs, and a registry lost later keeps the 200. The body always shows `announced`, `talktome_reachable`, `ports_ready`, `nmos_registered`, `mxl` and `timing_trusted` |
 | `GET /metrics` | Prometheus metrics |
 | `GET /` | Web UI |
 | `GET /api/v1/info` | Version and tested TalkToMe versions |
-| `GET /api/v1/status` | Bridge, ports (session, talk state, levels, who it hears with `via` and `gain`, jitter buffers, feed video), channels, tally |
+| `GET /api/v1/status` | Bridge, ports (session, talk state, levels, who it hears with `via` and `gain`, jitter buffers, feed video), channels (`return_enabled`: the return sender is on; `return_blocks`: 10 ms blocks written), tally |
 | `GET /api/v1/nmos` | NMOS node, device, domain and resource ids |
 | `POST /api/v1/ports/{n}/talk` | Body `{"action":"on"\|"off"\|"latch"}`. `{n}` is a port id (`user-12`) or the channel number of the port's input. 404 unknown port, 409 feed port |
 | `GET /api/v1/settings` | The settings (`bridge.json` without secrets) |
@@ -170,6 +174,23 @@ oldest), 5 s without data before a request is complete, 64 web UI pages. After S
 
 The NMOS node serves IS-04 v1.3 and IS-05 v1.2 only (the MXL transport needs IS-05 v1.2); the
 device advertises one `urn:x-nmos:control:sr-ctrl/v1.2` control.
+
+### NMOS senders
+
+IS-05 `master_enable` on a return sender does what BCP-007-03 says:
+
+- `false`: the bridge stops writing this return flow and releases it, so the flow goes from the disk and
+  its readers lose it. The TalkToMe port, the other channels and the receivers go on. The source, flow
+  and sender stay in NMOS.
+- `true`: the same flow id is written again, the first block within a second.
+
+IS-05, the IS-04 `subscription.active`, the disk and `/readyz` (a sender that is off is not missing)
+agree; whether there is a signal does not matter. The state is kept in `bridge.json`
+(`return_enabled`) over a restart; a version before it ignores the key and writes all returns,
+and with the next update the sender is off again. When the file cannot be written (log
+`connection_not_saved`) the change holds only until the restart. Only an IS-05 activation changes it, not the settings API and not an import. The log has
+`sender_disabled` and `sender_enabled` with the sender, the channel and the address of the client; the
+web UI shows "off by NMOS".
 
 Metrics to watch besides the media counters (all start with `mxl_talktome_bridge_`): `nmos_registered`
 (the registry lists the node), `talktome_reachable` (TalkToMe answers), `announced`, and
@@ -208,7 +229,7 @@ browser's light or dark theme.
   "exclude_own_ports": false,
   "channels": [{ "number": 1, "label": "IFB 1", "audio_channels": [1, 2], "no_input": "silence",
                  "audio_domain_id": "…", "audio_flow_id": "…", "audio_sender_id": "…",
-                 "video_domain_id": "", "video_flow_id": "", "video_sender_id": "" }],
+                 "video_domain_id": "", "video_flow_id": "", "video_sender_id": "", "return_enabled": true }],
   "tally": { "production_id": 0, "mappings": [{ "index": 0, "user": "cam1" }] }
 }
 ```
@@ -250,7 +271,8 @@ All names start with `mxl_talktome_bridge_`.
 | `port_encoder_errors_total` | `port` | Opus and video encoder errors |
 | `feed_video_frames_total` | `port`, `kind` | Feed video frames: `picture` and `slate` |
 | `feed_video_missed_grains_total` | `port` | Grains of the feed's MXL video not there in time or marked invalid |
-| `mxl_late_total` | `channel`, `direction` | MXL blocks not read (`in`) or not written (`out`) in time |
+| `mxl_late_total` | `channel`, `direction` | MXL blocks of 10 ms (480 samples) not read (`in`) or not written (`out`) in time. `in` counts the missing audio of a talk input whose flow is open |
+| `sender_enabled` | `channel`, `sender` | 0 when IS-05 switched the sender (`return`) off, else 1 |
 | `tally_refused_total` | `reason` | Refused tally calls (`unknown_user`, `not_in_production`, `unknown_production`, `unreachable`, `http_<status>`) |
 | `tally_on_air` | `index`, `user`, `bus` | 1 for the mapping TalkToMe shows on `pgm` or `prv` |
 | `process_cpu_seconds_total` | | CPU time of the process |
@@ -344,7 +366,10 @@ uid 1000 with all capabilities dropped. `deploy/monitoring/servicemonitor.yaml` 
 docker build --target build -f docker/Dockerfile -t ttb-build .   # compile + unit tests
 docker build -f docker/Dockerfile -t mxl-talktome-bridge:dev .     # runtime image
 tests/integration/lifecycle.sh mxl-talktome-bridge:dev             # §9 test 8
-tests/integration/nmos_state.py mxl-talktome-bridge:dev            # readiness, IS-04/IS-05 state, restart
+tests/integration/nmos_state.py mxl-talktome-bridge:dev            # readiness, IS-04/IS-05 state, senders off and on, restart
+tests/integration/start_errors.sh mxl-talktome-bridge:dev          # wrong settings end the start with 78
+tests/integration/liveness.sh mxl-talktome-bridge:dev              # /livez, also with an audio thread that hangs
+tests/integration/feed_video_hang.sh mxl-talktome-bridge:dev       # a feed video thread that hangs
 tests/integration/talktome.sh mxl-talktome-bridge:dev              # §9 tests 1–4, 6, 7 (5 with NETEM=1)
 tests/integration/own_domain_overlap.sh mxl-talktome-bridge:dev    # two instances with the same settings
 tests/integration/reopen.sh mxl-talktome-bridge:dev                # source flows paused, deleted, replaced
@@ -414,4 +439,7 @@ The return mix applies TalkToMe's volumes the same way TalkToMe's own bridge cli
 ## Licence
 
 MIT, see [LICENSE](LICENSE). The image also contains third-party software (MXL, nmos-cpp, FFmpeg
-LGPL, Opus, OpenH264 and others); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+LGPL, Opus, OpenH264 and others): [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) lists all of it, and
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) says how it is used.
+The bridge is linked with no GPL library (FFmpeg is built as LGPL, without x264). The Ubuntu base of the
+image has separate programs under the GPL, for example bash.

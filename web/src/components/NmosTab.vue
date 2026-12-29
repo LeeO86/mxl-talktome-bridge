@@ -83,7 +83,10 @@ const rows = computed(() => {
             <td>{{ r.kind }}</td>
             <td>{{ r.what }}</td>
             <td><IdCode :id="r.id" /></td>
-            <td><IdCode :id="r.flow || null" /></td>
+            <td class="nowrap">
+              <IdCode :id="r.flow || null" />
+              <Pill v-if="r.enabled === false" text="off by NMOS" kind="warn" />
+            </td>
             <td class="small">
               <a v-if="r.kind === 'receiver'" :href="`${base}/x-nmos/connection/v1.2/single/receivers/${r.id}/active`" target="_blank" rel="noopener">active</a>
               <a v-else :href="`${base}/x-nmos/connection/v1.2/single/senders/${r.id}/active`" target="_blank" rel="noopener">active</a>
@@ -91,7 +94,8 @@ const rows = computed(() => {
           </tr>
         </tbody>
       </table>
-      <p class="note">Hover an id for all of it. A receiver without a flow is not connected.</p>
+      <p class="note">Hover an id for all of it. A receiver without a flow is not connected. A sender that is "off by NMOS" (IS-05
+        <code>master_enable</code> false) writes no flow until a controller switches it on.</p>
     </div>
   </template>
 </template>

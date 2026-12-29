@@ -13,16 +13,10 @@ Class: **gateway** (intercom to and from MXL), per production.
 
 | Id | Gap |
 | --- | --- |
-| MF-CFG-6, MF-MXL-9, MF-STA-1 | the names are `MXL_HISTORY_DURATION` (ms) and `CONFIG_DIR`, not `MXL_HISTORY_DURATION_NS` and `STATE_DIR` |
 | MF-NMOS-10 | two channels with the same label get the same labels and the same group hints |
-| MF-NMOS-22, MF-NMOS-26 | a return sender accepts `master_enable: false`, but its flow is still written |
-| MF-HLT-1 | `/livez` answers while the process runs; it does not look at the media thread |
 | MF-HLT-4 | 1200 idle connections on the NMOS port, with a limit of 1024 open files, take `/livez` away and use 220 % CPU (measured). The limits of the web server cover only `WEB_PORT` |
 | MF-SHD-1 | the audio readers and all writers are released before the NMOS DELETE, the feed video readers only beside it, with the TalkToMe sessions |
 | MF-GPU-1, MF-GPU-3 | GPU memory is not measured; a lack of GPU memory or encoder sessions is not tested |
-| MF-REL-1 | the tags `X.Y` and `X` move with every release (`X.Y.Z` does not) |
-| MF-REL-4 | the release image runs the unit tests; the integration tests run in another workflow that does not block it |
-| MF-REL-8 | the release has the CHANGELOG section, digest and deploy file; MXL commit and "what was tested" are not a fixed part |
 
 ## 1 About this document
 
@@ -40,9 +34,9 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-CFG-1 | met | `src/config/config.cpp`; labels, audio picks and tally mappings are operator state |
 | MF-CFG-2 | met | environment, then default; there is no configuration file for these settings |
 | MF-CFG-3 | met | only known names are read |
-| MF-CFG-4 | met | run with `WEB_PORT=abc`: exit 78, the message names the setting |
+| MF-CFG-4 | met | exit 78, the message names the setting: `start_errors.sh`, unit tests |
 | MF-CFG-5 | met | README, Settings (every one needs a restart) |
-| MF-CFG-6 | gap | see above; the other names of Annex A that apply are used |
+| MF-CFG-6 | met | the names of Annex A that apply; `MXL_HISTORY_DURATION` and `CONFIG_DIR` are older names of two of them |
 | MF-CFG-7 | met | the API key and the token are never returned or logged (README, Secrets); seen in the code, no test |
 | MF-CFG-8 | met | starts without network and without TalkToMe; `NO_PROXY` is honoured and documented |
 | MF-CFG-9 | met | identity, node label, addresses and ports are not in the state |
@@ -53,13 +47,13 @@ Class: **gateway** (intercom to and from MXL), per production.
 | --- | --- | --- |
 | MF-MXL-1 | met | `findFlowDomain`; `reopen.sh`: domains that appear later, and two domains with one id (origin and mirror): the live flow is taken |
 | MF-MXL-2 | met | `ensureDomain`; `lifecycle.sh` |
-| MF-MXL-3 | met | `mxl_domain_id_mismatch`, exit 78 (code) |
+| MF-MXL-3 | met | `mxl_domain_id_mismatch`, exit 78, nothing written there: `start_errors.sh` |
 | MF-MXL-4 | met | only the return flows are written, all into the own domain; a directory with another id ends the start with 78 |
 | MF-MXL-5 | met | `domain_def.json` and `options.json` are written only when they are missing |
 | MF-MXL-6 | met | no hostIPC in the examples; the integration tests run without it |
 | MF-MXL-7 | met | `audio/float32` out; `audio/float32` and `video/v210` in |
 | MF-MXL-8 | met | a return flow is always stereo, 48 kHz |
-| MF-MXL-9 | gap | configurable, default 200 ms, but under an older name |
+| MF-MXL-9 | met | `MXL_HISTORY_DURATION_NS`, default 200 ms; unit test |
 | MF-MXL-10 | met | README, Resources |
 | MF-MXL-11 | met | 480 samples, the size of every commit (`src/mxl/domain.cpp`) |
 | MF-MXL-12 | met | `reopen.sh`, 22 cases: paused, killed, deleted, replaced (other channel count, raster, rate), moved to another domain |
@@ -105,11 +99,11 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-NMOS-19 | met | `nmos_state.py`, also after a PATCH with `auto`; the format never changes |
 | MF-NMOS-20 | met | `sr-ctrl/v1.2`; `nmos_state.py` with and without `sender_id` |
 | MF-NMOS-21 | met | `reopen.sh`: off and on again, also with unchanged parameters |
-| MF-NMOS-22 | gap | receivers agree, also after a restart (`nmos_state.py`); senders: see MF-NMOS-26 |
+| MF-NMOS-22 | met | `nmos_state.py`: receivers, and return senders on, off, after a restart and without a signal |
 | MF-NMOS-23 | met | accepted, the reader starts when the flow appears (`reopen.sh`) |
 | MF-NMOS-24 | met | `bridge.json`; `nmos_state.py` with SIGKILL |
 | MF-NMOS-25 | met | no client for other nodes |
-| MF-NMOS-26 | gap | see above |
+| MF-NMOS-26 | met | `nmos_state.py`: `master_enable` of a return sender stops and starts the writing; IS-05, IS-04, disk, status and metric are compared |
 | MF-NMOS-27 | met | answers within 5 s in all tests. Deviation: it is not measured under full load |
 
 ## 6 Network and ports
@@ -129,7 +123,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 
 | Id | Status | Evidence |
 | --- | --- | --- |
-| MF-HLT-1 | gap | see above; it does not depend on anything external |
+| MF-HLT-1 | met | `liveness.sh`: 200 without TalkToMe, inputs and registry, 503 when the audio thread is held. `feed_video_hang.sh`: the same for a feed video thread |
 | MF-HLT-2 | met | `nmos_state.py`: 503 with reason, 200 after the registration, 200 with the registry lost. After an unclean stop an old entry in the registry also counts as registered |
 | MF-HLT-3 | met | `nmos_state.py` runs without TalkToMe |
 | MF-HLT-4 | gap | idle connections on the NMOS port: see above. On `WEB_PORT` it holds, `http_flood.py`: both answer within 3 s with 1100 idle connections and an open web UI page; at most 64 requests are open, the oldest makes room; slow WebSocket clients are closed. Not measured with a fully loaded CPU |
@@ -151,7 +145,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 
 | Id | Status | Evidence |
 | --- | --- | --- |
-| MF-STA-1 | gap | one directory, but its name is `CONFIG_DIR` |
+| MF-STA-1 | met | `STATE_DIR` or the older name `CONFIG_DIR` |
 | MF-STA-2 | n/a | there is only operator state |
 | MF-STA-3 | met | README: `bridge.json`; `bridge-token` and `talktome-api-key` are secrets |
 | MF-STA-4 | met | read once at the start |
@@ -196,7 +190,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-OBS-5 | met | `build_info` |
 | MF-OBS-6 | met | `timing_trusted` |
 | MF-OBS-7 | n/a | no real-time scheduling |
-| MF-OBS-8 | met | late ticks, missing input, lost and concealed RTP, missed grains |
+| MF-OBS-8 | met | late ticks, missing input (`mxl_late_total`, blocks of 480 samples), lost and concealed RTP, missed grains |
 | MF-OBS-9 | met | counters only; no media work is done for it |
 | MF-OBS-10 | met | JSON lines with a level; repeats are limited by the retry pause (1–30 s) |
 | MF-OBS-11 | met | every metric of an instance without ports was checked |
@@ -247,14 +241,14 @@ Class: **gateway** (intercom to and from MXL), per production.
 
 | Id | Status | Evidence |
 | --- | --- | --- |
-| MF-REL-1 | gap | see above; the workflow refuses to move `X.Y.Z` |
+| MF-REL-1 | met | the workflow refuses to replace `X.Y.Z`, stops when it cannot tell whether it exists, and refuses other tag names; tried by hand, not on a tag yet; there is no moving `X.Y`, `X` or `latest` |
 | MF-REL-2 | met | CHANGELOG |
 | MF-REL-3 | met | `docker/Dockerfile`; `.version` comes from the release workflow |
-| MF-REL-4 | gap | see above |
+| MF-REL-4 | met | `container.yaml` builds the image of a tag after all tests of `ci.yaml`, also in a run started by hand. This part has not run on a tag yet |
 | MF-REL-5 | met | `lifecycle.sh`, `nmos_state.py` |
-| MF-REL-6 | met | README, CHANGELOG, LICENSE, THIRD_PARTY_NOTICES.md, `deploy/` |
+| MF-REL-6 | met | README, CHANGELOG, LICENSE, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.md (texts in the image), `deploy/` |
 | MF-REL-7 | met | searched by hand |
-| MF-REL-8 | gap | see above |
+| MF-REL-8 | met | CHANGELOG section, digest, MXL commit, what was tested. Not run on a tag yet |
 | MF-REL-9 | met | changes for the platform are marked in the CHANGELOG |
 
 Section 18 (MF-PLT-1 to MF-PLT-11) is about the platform and does not apply to a function.
