@@ -16,7 +16,9 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <algorithm>
 #include <cstdio>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <thread>
@@ -91,6 +93,7 @@ int main()
         std::cerr << "mxl-talktome-bridge: " << error << "\n";
         return 78;
     }
+    warnDuplicateNames(store.get());
     auto const ids = makeNmosIds(env.nmosSeed);
     if (env.mxlOutputDomainId.empty())
     {
@@ -249,8 +252,6 @@ int main()
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
-    pushing.store(false);
-    push.join();
     int const signal = gSignal.load();
     log::info("stopping", {{"signal", std::to_string(signal)}});
     // A watchdog: whatever hangs, the process is gone within SHUTDOWN_TIMEOUT_S.
@@ -259,16 +260,33 @@ int main()
         log::warn("shutdown_timeout", {{"seconds", std::to_string(timeout)}});
         quit(signal == SIGTERM ? 143 : 128 + signal);
     }).detach();
+    pushing.store(false);
+    push.join();
 
     // §11.4 order: 1. media off and MXL released, 2. NMOS DELETE, 3. own output domain removed,
     // 4. exit 143. TalkToMe is told at the same time: when it does not answer, the rest is done
     // anyway and the watchdog ends the wait.
+    // A media thread that hangs does not keep the node in the registry: the DELETE waits for step 1 at
+    // most 3 s. The own domain then stays, because that thread can still use it.
     tsl.stop();
-    bridge.stopMedia();
-    std::thread disconnect([&bridge] { bridge.stop(); });
+    std::promise<void> mediaOff;
+    auto const mediaDone = mediaOff.get_future();
+    std::thread disconnect([&bridge, &mediaOff] {
+        bridge.stopMedia();
+        mediaOff.set_value();
+        bridge.stop();
+    });
+    bool const released = mediaDone.wait_for(std::chrono::milliseconds(std::min(3000, env.shutdownTimeoutS * 500))) == std::future_status::ready;
+    if (!released)
+    {
+        log::error("media_stop_timeout");
+    }
     nmos.stop();
-    output.reset();
-    if (env.mxlCleanupOnExit)
+    if (released)
+    {
+        output.reset();
+    }
+    if (released && env.mxlCleanupOnExit)
     {
         bool const removed = removeOwnDomain(env.mxlOutputDomainDir, env.mxlOutputDomainId);
         log::info("mxl_output_domain_removed", {{"path", env.mxlOutputDomainDir}, {"removed", removed ? "true" : "false"}});

@@ -138,4 +138,14 @@ BridgeSettings parseSettings(std::string const& json, int channels, ConfigError&
 std::string settingsJson(BridgeSettings const& settings);
 // Adds or drops channel entries so there are exactly `channels` (numbered 1..channels).
 void normalizeChannels(BridgeSettings& settings, int channels);
+// The label, "Channel N" when it is empty.
+std::string channelName(ChannelSettings const& channel);
+// Groups of channels with the same name: "1, 3: Commentary". Empty when all names are different.
+std::vector<std::string> duplicateNames(BridgeSettings const& settings);
+// Logs them.
+void warnDuplicateNames(BridgeSettings const& settings);
+// Why the labels in `after` cannot be taken over from the API, empty when they can: a new label is too
+// long or, unless `duplicates` are allowed, is the name of another channel. Labels that stay as they
+// were in `before` are never refused.
+std::string labelError(BridgeSettings const& before, BridgeSettings const& after, bool duplicates = false);
 } // namespace ttb

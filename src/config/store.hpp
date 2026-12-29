@@ -20,6 +20,9 @@ public:
     [[nodiscard]] BridgeSettings get() const;
     // Applies `change` and saves; false when saving failed.
     bool update(std::function<void(BridgeSettings&)> const& change, std::string* error = nullptr);
+    // The same for a change that can be refused (web API): it counts only when `change` returned an
+    // empty string (else the reason) and the file was saved. Otherwise nothing changes.
+    bool tryUpdate(std::function<std::string(BridgeSettings&)> const& change, std::string* error);
     [[nodiscard]] std::string token() const;
     void setToken(std::string const& token);
     // A key set in the UI, kept in CONFIG_DIR/talktome-api-key (0600); env and file win over it.

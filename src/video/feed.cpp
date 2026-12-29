@@ -8,8 +8,10 @@
 #include "util/net.hpp"
 
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <map>
+#include <thread>
 #include <vector>
 
 #ifndef TTB_WITH_VIDEO
@@ -43,15 +45,17 @@ struct FeedVideo::Impl
     Target target;
     std::atomic<bool> running{false};
     std::atomic<bool> keyframe{true};
-    std::thread thread;
     mutable std::mutex mu;
+    std::condition_variable endedCv;
+    bool ended = true; // the thread is gone (mu)
+    std::string port;
     FeedVideoStats stats;
     Heartbeat beat;
-    explicit Impl(std::string const& port) : beat("feed video of " + port) {}
+    explicit Impl(std::string const& name) : port(name), beat("feed video of " + name) {}
     void run();
 };
 
-FeedVideo::FeedVideo(EnvConfig const& env, std::string const& port, SourceFn source) : impl_(std::make_unique<Impl>(port))
+FeedVideo::FeedVideo(EnvConfig const& env, std::string const& port, SourceFn source) : impl_(std::make_shared<Impl>(port))
 {
     impl_->env = env;
     impl_->source = std::move(source);
@@ -59,7 +63,7 @@ FeedVideo::FeedVideo(EnvConfig const& env, std::string const& port, SourceFn sou
 
 FeedVideo::~FeedVideo()
 {
-    stop();
+    requestStop();
 }
 
 bool FeedVideo::available()
@@ -69,23 +73,34 @@ bool FeedVideo::available()
 
 void FeedVideo::start(Target const& target)
 {
-    stop();
     impl_->target = target;
     impl_->running.store(true);
-    impl_->keyframe.store(true);
-    impl_->thread = std::thread([this] { impl_->run(); });
+    impl_->ended = false;
+    std::thread([impl = impl_] {
+        impl->run();
+        std::lock_guard const lock(impl->mu);
+        impl->ended = true;
+        impl->endedCv.notify_all();
+    }).detach();
 }
 
-void FeedVideo::stop()
+void FeedVideo::requestStop()
 {
     // The thread ends its heartbeat itself: one that hangs stays visible on /livez.
     impl_->running.store(false);
-    if (impl_->thread.joinable())
+}
+
+bool FeedVideo::stop(int limitMs)
+{
+    requestStop();
+    std::unique_lock lock(impl_->mu);
+    if (!impl_->endedCv.wait_for(lock, std::chrono::milliseconds(limitMs), [this] { return impl_->ended; }))
     {
-        impl_->thread.join();
+        log::error("feed_video_hangs", {{"port", impl_->port}});
+        return false;
     }
-    std::lock_guard const lock(impl_->mu);
     impl_->stats.state = "idle";
+    return true;
 }
 
 FeedVideoStats FeedVideo::stats() const

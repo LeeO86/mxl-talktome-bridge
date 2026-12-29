@@ -8,7 +8,6 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <utility>
 
 namespace ttb
@@ -53,14 +52,20 @@ public:
     FeedVideo(FeedVideo const&) = delete;
     FeedVideo& operator=(FeedVideo const&) = delete;
 
+    // Once per object.
     void start(Target const& target);
-    void stop();
+    // Tells the thread to end; does not wait.
+    void requestStop();
+    // The same and waits until the thread has ended and closed its MXL reader, at most `limitMs`. False:
+    // it hangs. It then ends by itself when it can and stays on /livez until then. Never call it with a
+    // lock held that the status or the shutdown needs. Several threads may call it.
+    bool stop(int limitMs = 1000);
     [[nodiscard]] FeedVideoStats stats() const;
     // True when this build has FFmpeg (video support).
     static bool available();
 
 private:
     struct Impl;
-    std::unique_ptr<Impl> impl_;
+    std::shared_ptr<Impl> impl_; // shared with the thread, which can outlive this object when it hangs
 };
 } // namespace ttb

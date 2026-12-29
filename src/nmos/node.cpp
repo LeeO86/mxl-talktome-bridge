@@ -220,7 +220,7 @@ void applyPlatformTags(nmos::resource& resource, std::string const& tagsJson)
 
 std::string channelLabel(ChannelSettings const& c)
 {
-    return c.label.empty() ? "Channel " + std::to_string(c.number) : c.label;
+    return channelName(c);
 }
 } // namespace
 
@@ -333,6 +333,17 @@ void NmosNode::start()
                             return;
                         }
                         auto& leg = params.at(0);
+                        // A sender has one domain and one flow: null means these, like "auto" (BCP-007-03).
+                        if (connection.type == nmos::types::sender)
+                        {
+                            for (auto const* key : {U("mxl_domain_id"), U("mxl_flow_id")})
+                            {
+                                if (leg.at(key).is_null())
+                                {
+                                    leg[key] = web::json::value::string(U("auto"));
+                                }
+                            }
+                        }
                         nmos::details::resolve_auto(leg, U("mxl_domain_id"), [this] { return web::json::value::string(us(impl_->outputDomainId)); });
                         // A sender has one flow, named by its constraints; a receiver has none to choose.
                         nmos::details::resolve_auto(leg, U("mxl_flow_id"), [&] {

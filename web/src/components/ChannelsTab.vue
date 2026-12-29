@@ -26,6 +26,8 @@ watch(
 );
 const statusOf = (n) => live.status?.channels?.find((c) => c.number === n) || {};
 const portsOn = (n) => (live.status?.ports || []).filter((p) => p.input_channel === n || p.output_channel === n).map((p) => p.label);
+const nameOf = (c) => c.label.trim() || `Channel ${c.number}`;
+const duplicate = (c) => draft.channels.some((o) => o.number !== c.number && nameOf(o) === nameOf(c));
 
 async function apply() {
   const channels = draft.channels.map((c) => ({
@@ -55,7 +57,7 @@ async function apply() {
       <tbody>
         <tr v-for="c in draft.channels" :key="c.number">
           <td><strong>{{ c.number }}</strong></td>
-          <td><input v-model="c.label" :placeholder="`Channel ${c.number}`" /></td>
+          <td><input v-model="c.label" :placeholder="`Channel ${c.number}`" /> <Pill v-if="duplicate(c)" text="name used twice" kind="warn" /></td>
           <td><input v-model="c.audio_channels" style="width: 70px" /></td>
           <td>
             <select v-model="c.no_input">

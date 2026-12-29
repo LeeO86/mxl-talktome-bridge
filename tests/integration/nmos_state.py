@@ -151,8 +151,9 @@ def main():
         return [line for line in log.splitlines() if f'"event":"{name}"' in line and '"client"' in line]
 
     senders("at the start")
-    switch(1, True, transport_params=[{"mxl_domain_id": "auto", "mxl_flow_id": "auto"}])
-    senders("after a PATCH with auto")
+    for value in (None, "auto"):
+        switch(1, True, transport_params=[{"mxl_domain_id": value, "mxl_flow_id": value}])
+        senders(f"after a PATCH with {json.dumps(value)}")
 
     print("- a return sender off and on")
     domain = f"/Volumes/mxl/{info['domain_id']}"
@@ -165,6 +166,8 @@ def main():
     check(len(line) == 1 and sender in line[0] and re.search(r'"client":"\d+\.\d+\.\d+\.\d+"', line[0]), "the log names the sender and the client", line)
     check(switch(1, False) == 200, "the same PATCH again")
     senders("with 1 off twice", off=[1])
+    switch(1, False, transport_params=[{"mxl_domain_id": None, "mxl_flow_id": None}])
+    senders("with 1 off and null ids", off=[1])
     check(len(events("sender_disabled")) == 1, "logged once")
     check([r.wait() for r in readers] == [0, 0], "two readers had the flow open")
     def blocks():
@@ -217,7 +220,33 @@ def main():
     http(WEB + "/api/v1/config/import", "POST", exported)
     senders("after an import (it does not switch a sender)", off=[2])
 
-    print("- killed and started again")
+    print("- channel names")
+    def rename(first, second, path="/api/v1/settings", method="PUT", wrap=lambda s: s):
+        return http(WEB + path, method, wrap({"channels": [{"number": 1, "label": first}, {"number": 2, "label": second}]}))
+
+    def names():
+        return [c["label"] for c in http(WEB + "/api/v1/settings")[1]["channels"]]
+
+    check(rename("IFB 1", "IFB 2")[0] == 200, "two names")
+    for code, body in (rename("IFB 1", "IFB 1"), rename("Channel 2", "")):
+        check(code == 400 and "already has the name" in str(body), "a name that another channel has is refused", (code, body))
+    check(names() == ["IFB 1", "IFB 2"], "and nothing changed", names())
+    check(rename("IFB 2", "IFB 1")[0] == 200 and rename("IFB 1", "IFB 2")[0] == 200, "two names can be swapped")
+    http(WEB + "/api/v1/settings", "PUT", {"channels": [{"number": 1, "label": "IFB 1b"}]})
+    check(names() == ["IFB 1b", "IFB 2"], "a channel that is not in the request stays as it is", names())
+    docker("exec", BRIDGE, "mkdir", "/config/bridge.json.tmp")
+    code, body = rename("IFB 1", "IFB 2")
+    check(code == 500 and names() == ["IFB 1b", "IFB 2"], "500 and no change when it cannot be saved", (code, body, names()))
+    docker("exec", BRIDGE, "rmdir", "/config/bridge.json.tmp")
+
+    def warned():
+        log = subprocess.run(["docker", "logs", BRIDGE], capture_output=True, text=True).stderr
+        return log.count('"channel_name_duplicate","channels":"1, 2: IFB 2"')
+
+    code, body = rename("IFB 2", "IFB 2", "/api/v1/config/import", "POST", lambda s: {"settings": s})
+    check(code == 200 and names() == ["IFB 2", "IFB 2"] and warned() == 1, "an import with a name twice is taken over with a warning", (code, body, warned()))
+
+    print("- killed and started again, with the same name twice")
     # As if it was killed after 1 went off in the file and before the flow was removed.
     docker("exec", BRIDGE, "sed", "-i", '0,/"return_enabled": true/s//"return_enabled": false/', "/config/bridge.json")
     docker("kill", "-s", "KILL", BRIDGE)
@@ -227,6 +256,10 @@ def main():
     wait(lambda: http(WEB + "/readyz")[0] == 200, 20)
     again = {(r["what"], r["channel"]): r["id"] for r in http(WEB + "/api/v1/nmos")[1]["resources"]}
     check(again == ids, "all ids are the same")
+    check(names() == ["IFB 2", "IFB 2"], "the same names twice still start", names())
+    check(warned() == 2, "with a warning", warned())
+    check(rename("IFB 2", "IFB 2")[0] == 200, "other settings can be changed")
+    check(rename("IFB 1", "IFB 2")[0] == 200, "and one of the names")
     receivers("after a kill")
     senders("after a kill, both off", off=[1, 2])
     switch(1, True)

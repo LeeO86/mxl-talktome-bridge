@@ -426,6 +426,70 @@ void normalizeChannels(BridgeSettings& settings, int channels)
     settings.channels = std::move(out);
 }
 
+std::string channelName(ChannelSettings const& channel)
+{
+    auto const label = trim(channel.label);
+    return label.empty() ? "Channel " + std::to_string(channel.number) : label;
+}
+
+std::vector<std::string> duplicateNames(BridgeSettings const& settings)
+{
+    std::map<std::string, std::vector<int>> byName;
+    for (auto const& c : settings.channels)
+    {
+        byName[channelName(c)].push_back(c.number);
+    }
+    std::vector<std::string> out;
+    for (auto const& [name, numbers] : byName)
+    {
+        if (numbers.size() < 2)
+        {
+            continue;
+        }
+        std::string list;
+        for (int const n : numbers)
+        {
+            list += (list.empty() ? "" : ", ") + std::to_string(n);
+        }
+        out.push_back(list + ": " + name);
+    }
+    return out;
+}
+
+void warnDuplicateNames(BridgeSettings const& settings)
+{
+    for (auto const& names : duplicateNames(settings))
+    {
+        log::warn("channel_name_duplicate", {{"channels", names}, {"detail", "give each channel its own label: their NMOS labels and group hints are the same"}});
+    }
+}
+
+std::string labelError(BridgeSettings const& before, BridgeSettings const& after, bool duplicates)
+{
+    constexpr std::size_t kMaxLabelBytes = 256;
+    for (auto const& c : after.channels)
+    {
+        bool const unchanged = std::any_of(before.channels.begin(), before.channels.end(),
+            [&c](ChannelSettings const& b) { return b.number == c.number && channelName(b) == channelName(c); });
+        if (unchanged)
+        {
+            continue;
+        }
+        if (c.label.size() > kMaxLabelBytes)
+        {
+            return "channel " + std::to_string(c.number) + ": the label is longer than " + std::to_string(kMaxLabelBytes) + " bytes";
+        }
+        for (auto const& other : after.channels)
+        {
+            if (!duplicates && other.number != c.number && channelName(other) == channelName(c))
+            {
+                return "channel " + std::to_string(c.number) + ": channel " + std::to_string(other.number) + " already has the name \"" + channelName(c) + "\"";
+            }
+        }
+    }
+    return {};
+}
+
 BridgeSettings parseSettings(std::string const& text, int channels, ConfigError& error)
 {
     BridgeSettings s;

@@ -161,6 +161,21 @@ bool SettingsStore::update(std::function<void(BridgeSettings&)> const& change, s
     return save(copy, error);
 }
 
+bool SettingsStore::tryUpdate(std::function<std::string(BridgeSettings&)> const& change, std::string* error)
+{
+    std::lock_guard const saving(saveMu_);
+    auto copy = get();
+    *error = change(copy);
+    normalizeChannels(copy, channels_);
+    if (!error->empty() || !save(copy, error))
+    {
+        return false;
+    }
+    std::lock_guard const lock(mu_);
+    settings_ = copy;
+    return true;
+}
+
 bool SettingsStore::save(BridgeSettings const& settings, std::string* error) const
 {
     return writeFileAtomic(dir_ + "/bridge.json", settingsJson(settings) + "\n", 0644, error);

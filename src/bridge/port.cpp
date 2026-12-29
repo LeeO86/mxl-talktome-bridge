@@ -67,6 +67,12 @@ void Port::stop(bool closeSession)
     teardown(closeSession, "bridge-stop");
 }
 
+std::shared_ptr<FeedVideo> Port::video() const
+{
+    std::lock_guard const lock(mu_);
+    return video_;
+}
+
 void Port::update(TtmPort const& config)
 {
     {
@@ -431,8 +437,18 @@ void Port::startVideo(std::string const& session, TtmPort const& config)
         ctx_.api->deleteVideo(session);
         return;
     }
-    auto video = std::make_unique<FeedVideo>(ctx_.env, config.id, [this, channel] { return ctx_.videoFlow(channel); });
-    video->start({transport.value->ip, transport.value->port, transport.value->payloadType, transport.value->ssrc});
+    // The context, not the port: a thread that hangs can outlive the port.
+    auto video = std::make_shared<FeedVideo>(ctx_.env, config.id, [&context = ctx_, channel] { return context.videoFlow(channel); });
+    {
+        std::lock_guard const lock(mu_);
+        if (ctx_.stopping.load())
+        {
+            return; // the session is deleted next
+        }
+        video->start({transport.value->ip, transport.value->port, transport.value->payloadType, transport.value->ssrc});
+        video_ = std::move(video);
+        videoChannel_ = channel;
+    }
     // The producer starts paused: resume it once RTP flows (the transport learns our address from
     // the first packets, comedia).
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -442,8 +458,6 @@ void Port::startVideo(std::string const& session, TtmPort const& config)
         log::warn("feed_video_resume_failed", {{"port", config.id}, {"status", std::to_string(resumed.status)}, {"error", resumed.error}});
     }
     std::lock_guard const lock(mu_);
-    video_ = std::move(video);
-    videoChannel_ = channel;
     videoActive_ = resumed.ok();
     log::info("feed_video", {{"port", config.id}, {"channel", std::to_string(channel)}});
 }
@@ -452,18 +466,21 @@ void Port::startVideo(std::string const& session, TtmPort const& config)
 // start again with the new settings (startVideo does nothing when video is now off).
 void Port::restartVideo(std::string const& session)
 {
-    std::unique_ptr<FeedVideo> video;
+    auto const video = this->video();
+    if (video)
+    {
+        video->stop(); // not under the lock: it can take its time limit
+    }
     TtmPort config;
     {
         std::lock_guard const lock(mu_);
-        video = std::move(video_);
+        video_.reset();
         videoActive_ = false;
         videoChannel_ = 0;
         config = config_;
     }
     if (video)
     {
-        video->stop();
         ctx_.api->deleteVideo(session);
         log::info("feed_video_stopped", {{"port", config.id}});
     }
@@ -472,15 +489,15 @@ void Port::restartVideo(std::string const& session)
 
 void Port::teardown(bool deleteSession, std::string const& reason)
 {
-    std::unique_ptr<FeedVideo> video;
-    {
-        std::lock_guard const lock(mu_);
-        video = std::move(video_);
-        videoActive_ = false;
-    }
+    auto const video = this->video();
     if (video)
     {
         video->stop();
+    }
+    {
+        std::lock_guard const lock(mu_);
+        video_.reset();
+        videoActive_ = false;
     }
     std::string session;
     {

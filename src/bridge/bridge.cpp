@@ -180,6 +180,36 @@ void Bridge::start()
 void Bridge::stopMedia()
 {
     engine_->stop();
+    if (ctx_.stopping.exchange(true))
+    {
+        return;
+    }
+    std::vector<std::shared_ptr<FeedVideo>> videos;
+    {
+        std::lock_guard const lock(mu_);
+        for (auto const& [id, port] : ports_)
+        {
+            if (auto video = port->video())
+            {
+                videos.push_back(std::move(video));
+            }
+        }
+    }
+    for (auto const& video : videos)
+    {
+        video->requestStop();
+    }
+    // One time limit for all of them: the NMOS DELETE waits for this.
+    auto const end = monoNowMs() + 1000;
+    bool released = !videos.empty();
+    for (auto const& video : videos)
+    {
+        released = video->stop(static_cast<int>(std::max<std::int64_t>(end - monoNowMs(), 0))) && released;
+    }
+    if (released)
+    {
+        log::info("feed_video_released");
+    }
 }
 
 void Bridge::stop()
@@ -247,7 +277,7 @@ void Bridge::settingsChanged()
     {
         MediaEngine::ChannelFlows f;
         f.number = c.number;
-        f.label = c.label.empty() ? "Channel " + std::to_string(c.number) : c.label;
+        f.label = channelName(c);
         f.returnFlowId = ids_.returnFlow(c.number);
         f.returnOn = c.returnEnabled;
         f.audioChannels = c.audioChannels;
