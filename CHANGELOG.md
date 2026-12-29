@@ -58,6 +58,8 @@ wrong log level ends the start.
 - The flow of a sender that is off, left on the disk by a killed run, is removed at the start (log
   `return_flow_left_removed`); never one that another process writes.
 - Domain ids are compared as UUIDs: capital letters do not make another id.
+- An IS-05 PATCH with `null` for `mxl_domain_id` or `mxl_flow_id` on a return sender means its own
+  domain and flow, like `auto` (BCP-007-03). Before, `/active` showed `null`.
 - On SIGTERM the feed video and its MXL reader stop before the node is deregistered. Before, they
   stopped beside it. A media thread that hangs holds up the NMOS DELETE for 3 s at most; the own MXL
   domain can then stay on the disk.

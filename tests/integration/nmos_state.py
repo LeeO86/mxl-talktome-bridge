@@ -151,8 +151,9 @@ def main():
         return [line for line in log.splitlines() if f'"event":"{name}"' in line and '"client"' in line]
 
     senders("at the start")
-    switch(1, True, transport_params=[{"mxl_domain_id": "auto", "mxl_flow_id": "auto"}])
-    senders("after a PATCH with auto")
+    for value in (None, "auto"):
+        switch(1, True, transport_params=[{"mxl_domain_id": value, "mxl_flow_id": value}])
+        senders(f"after a PATCH with {json.dumps(value)}")
 
     print("- a return sender off and on")
     domain = f"/Volumes/mxl/{info['domain_id']}"
@@ -165,6 +166,8 @@ def main():
     check(len(line) == 1 and sender in line[0] and re.search(r'"client":"\d+\.\d+\.\d+\.\d+"', line[0]), "the log names the sender and the client", line)
     check(switch(1, False) == 200, "the same PATCH again")
     senders("with 1 off twice", off=[1])
+    switch(1, False, transport_params=[{"mxl_domain_id": None, "mxl_flow_id": None}])
+    senders("with 1 off and null ids", off=[1])
     check(len(events("sender_disabled")) == 1, "logged once")
     check([r.wait() for r in readers] == [0, 0], "two readers had the flow open")
     def blocks():
