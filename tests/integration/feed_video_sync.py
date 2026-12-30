@@ -177,7 +177,7 @@ def main():
 
 
 if __name__ == "__main__":
-    docker("rm", "-f", BRIDGE, SENDER, TTM, check=False)
+    docker("rm", "-f", "-v", BRIDGE, SENDER, TTM, check=False)
     docker("network", "rm", lab.NET, check=False)
     try:
         main()

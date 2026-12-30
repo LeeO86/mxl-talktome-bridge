@@ -255,7 +255,7 @@ def running(seconds=20):
 def cleanup():
     if ENV("KEEP") == "1":
         return
-    docker("rm", "-f", BRIDGE, SENDER, BROWSER, TTM, check=False)
+    docker("rm", "-f", "-v", BRIDGE, SENDER, BROWSER, TTM, check=False)
     docker("volume", "rm", WORK, check=False)
     docker("network", "rm", NET, check=False)
 
@@ -362,7 +362,7 @@ def test_order():
     choose(0)
     check(running(), "any feed again", video()["feed"])
     assign("second cam", False)
-    docker("rm", "-f", SENDER)
+    docker("rm", "-f", "-v", SENDER)
     order("close")
 
 
@@ -502,7 +502,7 @@ def test_loss():
 
 def test_load():
     print("- load, with a picture that has work in it")
-    docker("rm", "-f", SENDER, check=False)
+    docker("rm", "-f", "-v", SENDER, check=False)
     start_bridge_sender("comm cam", "1280x720", busy="busy")
     running()
     time.sleep(3)
@@ -550,7 +550,7 @@ def main():
 
 
 if __name__ == "__main__":
-    docker("rm", "-f", BRIDGE, SENDER, BROWSER, TTM, check=False)
+    docker("rm", "-f", "-v", BRIDGE, SENDER, BROWSER, TTM, check=False)
     docker("network", "rm", NET, check=False)
     try:
         main()
