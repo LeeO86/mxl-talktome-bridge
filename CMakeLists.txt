@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(TTB_BUILD_TESTS "Build unit tests" ON)
+option(TTB_SANITIZE "Build the core and the unit tests with the address and undefined behaviour sanitizers" OFF)
 option(TTB_WITH_NMOS "Link Sony nmos-cpp" OFF)
 set(NMOS_CPP_DIR "" CACHE PATH "Path to sony/nmos-cpp Development/")
 
@@ -27,6 +28,7 @@ add_library(ttb-core STATIC
     src/ttm/api.cpp
     src/rtp/rtp.cpp
     src/rtp/h264.cpp
+    src/rtp/depacketizer.cpp
     src/audio/opus.cpp
     src/audio/jitter.cpp
     src/tally/tsl.cpp
@@ -38,6 +40,10 @@ add_library(ttb-core STATIC
 target_include_directories(ttb-core PUBLIC src third_party)
 target_link_libraries(ttb-core PUBLIC Threads::Threads PkgConfig::OPUS PkgConfig::CURL)
 target_compile_options(ttb-core PRIVATE -Wall -Wextra -Wno-unused-parameter)
+if(TTB_SANITIZE)
+    target_compile_options(ttb-core PUBLIC -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g)
+    target_link_options(ttb-core PUBLIC -fsanitize=address,undefined)
+endif()
 
 if(TTB_BUILD_TESTS)
     enable_testing()
@@ -50,6 +56,7 @@ if(TTB_BUILD_TESTS)
         tests/unit/test_jitter.cpp
         tests/unit/test_tally.cpp
         tests/unit/test_h264.cpp
+        tests/unit/test_depacketizer.cpp
         tests/unit/test_volume.cpp
         tests/unit/test_domain.cpp
         src/mxl/domain_files.cpp
