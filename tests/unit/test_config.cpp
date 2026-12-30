@@ -1,6 +1,8 @@
 #include "config/config.hpp"
 #include "config/store.hpp"
+#include "nmos/ids.hpp"
 #include "util/heartbeat.hpp"
+#include "util/uuid.hpp"
 
 #include <doctest/doctest.h>
 
@@ -254,6 +256,70 @@ TEST_CASE("a return sender that is off stays off in bridge.json")
     CHECK(s.channels[0].returnEnabled);
     CHECK_FALSE(s.channels[1].returnEnabled);
     CHECK(err.empty());
+}
+
+TEST_CASE("feed video return: channels and format")
+{
+    auto const parse = [](EnvLookup env, ConfigError& err) {
+        env["NMOS_HOST_ADDRESS"] = "10.1.2.3";
+        return parseEnv(env, err);
+    };
+    ConfigError err;
+    auto c = parse({}, err);
+    CHECK(c.videoReturnChannels.empty()); // off unless asked for
+    CHECK(c.videoReturnFormat.label() == "1080p50");
+    CHECK(parse({{"VIDEO_RETURN_CHANNELS", "none"}}, err).videoReturnChannels.empty());
+    CHECK(parse({{"VIDEO_RETURN_CHANNELS", "All"}, {"CHANNELS", "3"}}, err).videoReturnChannels == std::set<int>{1, 2, 3});
+    CHECK(parse({{"VIDEO_RETURN_CHANNELS", " 4, 1-2 "}}, err).videoReturnChannels == std::set<int>{1, 2, 4});
+    for (std::string const format : {"720p25", "720p50", "1080p25", "1080p50", "720P59.94", "1080p29.97"})
+    {
+        CHECK(parse({{"VIDEO_RETURN_FORMAT", format}}, err).videoReturnFormat.rate.num > 0);
+    }
+    c = parse({{"VIDEO_RETURN_FORMAT", "720p25"}}, err);
+    CHECK((c.videoReturnFormat.width == 1280 && c.videoReturnFormat.height == 720 && c.videoReturnFormat.rate.num == 25 && !c.videoReturnFormat.interlaced));
+    CHECK(err.empty());
+    for (std::string const channels : {"0", "5", "1-5", "3-2", "1,,2", "one", "1;2", "-1", "1-", "99999999999"})
+    {
+        ConfigError bad;
+        CHECK(parse({{"VIDEO_RETURN_CHANNELS", channels}}, bad).videoReturnChannels.empty());
+        CHECK(bad.messages.size() == 1);
+    }
+    for (std::string const format : {"1080i50", "1080p51", "2160p50", "x"})
+    {
+        ConfigError bad;
+        parse({{"VIDEO_RETURN_FORMAT", format}}, bad);
+        CHECK(bad.messages.size() == 1);
+    }
+}
+
+TEST_CASE("feed video return: ids and bridge.json")
+{
+    auto const ids = makeNmosIds("seed");
+    // Nothing that was there before changes its id.
+    CHECK(ids.returnFlow(1) == uuidV5(kUuidNamespaceUrl, ids.node + "/ch/1/return/flow/2"));
+    auto const formats = videoReturnFormats();
+    std::set<std::string> all{ids.returnSource(1), ids.returnFlow(1), ids.returnSender(1), ids.audioReceiver(1), ids.videoReceiver(1), ids.videoReturnSource(1), ids.videoReturnSender(1),
+        ids.videoReturnSender(2)};
+    CHECK(all.size() == 8);
+    for (auto const& format : formats)
+    {
+        all.insert(ids.videoReturnFlow(1, format)); // another format is another flow
+    }
+    CHECK(all.size() == 8 + formats.size());
+
+    ConfigError err;
+    auto s = parseSettings(R"({"channels":[{"number":1}]})", 1, err);
+    CHECK(s.channels[0].videoReturnEnabled);
+    CHECK(s.channels[0].videoReturnFeedId == 0);
+    s.channels[0].videoReturnEnabled = false;
+    s.channels[0].videoReturnFeedId = 7;
+    s = parseSettings(settingsJson(s), 1, err);
+    CHECK_FALSE(s.channels[0].videoReturnEnabled);
+    CHECK(s.channels[0].returnEnabled);
+    CHECK(s.channels[0].videoReturnFeedId == 7);
+    CHECK(err.empty());
+    parseSettings(R"({"channels":[{"number":1,"video_return_feed_id":-1}]})", 1, err);
+    CHECK(err.messages.size() == 1);
 }
 
 TEST_CASE("a media thread that does not move is named")

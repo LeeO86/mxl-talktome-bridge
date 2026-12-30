@@ -80,10 +80,12 @@ if(mxl_FOUND)
         src/ops/httpserver.cpp
         src/ops/api.cpp
         src/video/feed.cpp
+        src/video/return.cpp
     )
     target_link_libraries(ttb-media PUBLIC ttb-core mxl::mxl)
     target_compile_definitions(ttb-media PUBLIC TTB_WITH_MXL=1)
-    # Feed video (F5) needs FFmpeg (libavcodec with h264_nvenc and/or libopenh264, libswscale).
+    # Feed video needs FFmpeg: libavcodec with h264_nvenc and/or libopenh264 (F5) and the decoders vp8 and
+    # h264 (F13), libswscale.
     pkg_check_modules(FFMPEG IMPORTED_TARGET libavcodec libavutil libswscale)
     if(FFMPEG_FOUND)
         target_link_libraries(ttb-media PUBLIC PkgConfig::FFMPEG)

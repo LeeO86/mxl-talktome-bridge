@@ -18,7 +18,7 @@ const rows = computed(() => {
     .filter((r) => r.kind !== "flow")
     .map((r) => {
       const c = st.find((x) => x.number === r.channel) || {};
-      const flow = r.what === "talk audio" ? c.audio_flow_id : r.what === "feed video" ? c.video_flow_id : c.return_flow_id;
+      const flow = r.what === "talk audio" ? c.audio_flow_id : r.what === "feed video" ? c.video_flow_id : r.what === "feed video return" ? c.video_return?.flow_id : c.return_flow_id;
       return { ...r, flow, label: c.label };
     });
 });
@@ -64,7 +64,7 @@ const rows = computed(() => {
         <h3>How routing works</h3>
         <p class="note" style="margin-top: 0">
           Each channel has a talk audio receiver (MXL into TalkToMe), a feed video receiver (MXL video for a TalkToMe feed) and a return audio
-          sender (what the port hears), all BCP-007-03 with transport <code>urn:x-nmos:transport:mxl</code>. The node serves IS-04 v1.3 and IS-05
+          sender (what the port hears), and the channels of <code>VIDEO_RETURN_CHANNELS</code> a feed video return sender, all BCP-007-03 with transport <code>urn:x-nmos:transport:mxl</code>. The node serves IS-04 v1.3 and IS-05
           v1.2 only (the MXL transport needs v1.2). A controller activates a sender's <code>mxl_domain_id</code> and <code>mxl_flow_id</code> on a
           receiver; the routes are kept across a restart. The ids come from <code>NMOS_SEED</code> and do not change. This page has no source
           picker.

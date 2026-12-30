@@ -14,6 +14,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 | Id | Gap |
 | --- | --- |
 | MF-HLT-4 | 1200 idle connections on the NMOS port, with a limit of 1024 open files, take `/livez` away and use 220 % CPU (measured). The limits of the web server cover only `WEB_PORT` |
+| MF-RES-4 | The image needs a CPU with AVX2 because of the build default of MXL |
 | MF-GPU-1, MF-GPU-3 | GPU memory is not measured; a lack of GPU memory or encoder sessions is not tested |
 
 ## 1 About this document
@@ -32,7 +33,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-CFG-1 | met | `src/config/config.cpp`; labels, audio picks and tally mappings are operator state |
 | MF-CFG-2 | met | environment, then default; there is no configuration file for these settings |
 | MF-CFG-3 | met | only known names are read |
-| MF-CFG-4 | met | exit 78, the message names the setting: `start_errors.sh`, unit tests |
+| MF-CFG-4 | met | exit 78, the message names the setting: `start_errors.sh` (also `VIDEO_RETURN_CHANNELS` and `VIDEO_RETURN_FORMAT`), unit tests |
 | MF-CFG-5 | met | README, Settings (every one needs a restart) |
 | MF-CFG-6 | met | the names of Annex A that apply; `MXL_HISTORY_DURATION` and `CONFIG_DIR` are older names of two of them |
 | MF-CFG-7 | met | the API key and the token are never returned or logged (README, Secrets); seen in the code, no test |
@@ -49,13 +50,13 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-MXL-4 | met | only the return flows are written, all into the own domain; a directory with another id ends the start with 78 |
 | MF-MXL-5 | met | `domain_def.json` and `options.json` are written only when they are missing |
 | MF-MXL-6 | met | no hostIPC in the examples; the integration tests run without it |
-| MF-MXL-7 | met | `audio/float32` out; `audio/float32` and `video/v210` in |
-| MF-MXL-8 | met | a return flow is always stereo, 48 kHz |
+| MF-MXL-7 | met | `audio/float32` out; `audio/float32` and `video/v210` in; `video/v210` out with a feed video return |
+| MF-MXL-8 | met | a return flow is always stereo, 48 kHz. The format of a feed video return is fixed at the start and a part of the key of its flow id (unit test); the camera's own size never reaches the flow (`feed_video_return.py`) |
 | MF-MXL-9 | met | `MXL_HISTORY_DURATION_NS`, default 200 ms; unit test |
 | MF-MXL-10 | met | README, Resources |
-| MF-MXL-11 | met | 480 samples, the size of every commit (`src/mxl/domain.cpp`) |
+| MF-MXL-11 | met | 480 samples, the size of every commit (`src/mxl/domain.cpp`); video whole grains |
 | MF-MXL-12 | met | `reopen.sh`, 22 cases: paused, killed, deleted, replaced (other channel count, raster, rate), moved to another domain |
-| MF-MXL-13 | met | silence or slate; `feed_video_missed_grains_total`, `input_missing` per port |
+| MF-MXL-13 | met | silence or slate, black in a feed video return (every grain is written: `feed_video_return.py`, `feed_video_sync.py`); `feed_video_missed_grains_total`, `input_missing` per port |
 | MF-MXL-14 | met | audio: `TALK_READ_OFFSET_MS`. Deviation: the feed video reads a fixed 2 grains behind |
 | MF-MXL-15 | met | commit in `docker/Dockerfile` |
 | MF-MXL-16 | n/a | decided by the platform; the commit is in the image label |
@@ -69,8 +70,8 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-TIM-1 | met | the 10 ms tick and all indices come from `CLOCK_TAI` |
 | MF-TIM-2 | met | no other media clock |
 | MF-TIM-3 | met | `timing_untrusted` in the log, `timing_trusted` in `/readyz` and as metric. The wrong case is not tested |
-| MF-TIM-4 | n/a | every output is one independent audio flow |
-| MF-TIM-5 | met | README, How it works (55–65 ms through TalkToMe). Deviation: no metric |
+| MF-TIM-4 | met | the feed video return and its sound in the return audio: `feed_video_sync.py` measures them within 5 ms, also with 150 ms more delay of one of them. The other outputs are independent |
+| MF-TIM-5 | met | README, How it works (55–65 ms through TalkToMe). Deviation: no metric for the audio; the feed video return has `video_return_delay_seconds` |
 
 ## 5 NMOS
 
@@ -83,11 +84,11 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-NMOS-5 | met | the seed is part of every id |
 | MF-NMOS-6 | met | `NMOS_LABEL` |
 | MF-NMOS-7 | met | `nmos_state.py`: tags on node and device |
-| MF-NMOS-8 | met | `<label>:Return`, `<label>:Talk`, `<label>:Feed video` |
+| MF-NMOS-8 | met | `<label>:Return`, `<label>:Talk`, `<label>:Feed video`, `<label>:Feed video return` |
 | MF-NMOS-9 | met | README, Resources (labels) |
 | MF-NMOS-10 | met | `nmos_state.py`: a channel name that another channel has is refused. Deviation: a `bridge.json` or an import that has a name twice is taken over, with a warning |
 | MF-NMOS-11 | met | `nmos_state.py`: node and registry. Deviation: the web UI does not warn |
-| MF-NMOS-12 | met | the ports follow from `CHANNELS` |
+| MF-NMOS-12 | met | the ports follow from `CHANNELS` and `VIDEO_RETURN_CHANNELS` |
 | MF-NMOS-13 | met | README, Settings |
 | MF-NMOS-14 | met | default `false`; `src/nmos/node.cpp` switches browsing and mDNS off |
 | MF-NMOS-15 | met | `nmos_state.py`: registry gone, back and empty: registered again without a restart |
@@ -101,7 +102,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-NMOS-23 | met | accepted, the reader starts when the flow appears (`reopen.sh`) |
 | MF-NMOS-24 | met | `bridge.json`; `nmos_state.py` with SIGKILL |
 | MF-NMOS-25 | met | no client for other nodes |
-| MF-NMOS-26 | met | `nmos_state.py`: `master_enable` of a return sender stops and starts the writing; IS-05, IS-04, disk, status and metric are compared |
+| MF-NMOS-26 | met | `nmos_state.py`: `master_enable` of a return sender stops and starts the writing; IS-05, IS-04, disk, status and metric are compared. The same for a feed video return in `feed_video_return.py` |
 | MF-NMOS-27 | met | answers within 5 s in all tests. Deviation: it is not measured under full load |
 
 ## 6 Network and ports
@@ -121,7 +122,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 
 | Id | Status | Evidence |
 | --- | --- | --- |
-| MF-HLT-1 | met | `liveness.sh`: 200 without TalkToMe, inputs and registry, 503 when the audio thread is held. `feed_video_hang.sh`: the same for a feed video thread |
+| MF-HLT-1 | met | `liveness.sh`: 200 without TalkToMe, inputs and registry, 503 when the audio thread is held. `feed_video_hang.sh`: the same for a feed video thread; `feed_video_sync.py`: for the write thread of a feed video return |
 | MF-HLT-2 | met | `nmos_state.py`: 503 with reason, 200 after the registration, 200 with the registry lost. After an unclean stop an old entry in the registry also counts as registered |
 | MF-HLT-3 | met | `nmos_state.py` runs without TalkToMe |
 | MF-HLT-4 | gap | idle connections on the NMOS port: see above. On `WEB_PORT` it holds, `http_flood.py`: both answer within 3 s with 1100 idle connections and an open web UI page; at most 64 requests are open, the oldest makes room; slow WebSocket clients are closed. Not measured with a fully loaded CPU |
@@ -188,7 +189,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-OBS-5 | met | `build_info` |
 | MF-OBS-6 | met | `timing_trusted` |
 | MF-OBS-7 | n/a | no real-time scheduling |
-| MF-OBS-8 | met | late ticks, missing input (`mxl_late_total`, blocks of 480 samples), lost and concealed RTP, missed grains |
+| MF-OBS-8 | met | late ticks, missing input (`mxl_late_total`, blocks of 480 samples), lost and concealed RTP, missed grains, `video_return_grains_total`, `video_return_pictures_total` |
 | MF-OBS-9 | met | counters only; no media work is done for it |
 | MF-OBS-10 | met | JSON lines with a level; repeats are limited by the retry pause (1–30 s) |
 | MF-OBS-11 | met | every metric of an instance without ports was checked |
@@ -221,7 +222,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-RES-1 | met | README, Resources |
 | MF-RES-2 | met | no CPU numbers are used |
 | MF-RES-3 | n/a | no memory checks |
-| MF-RES-4 | met | built without CPU-specific options; OpenH264 and FFmpeg detect the CPU themselves |
+| MF-RES-4 | gap | OpenH264 and FFmpeg detect the CPU themselves and the bridge is built without CPU-specific options, but MXL's own build default is x86-64-v3: without AVX2 the process ends at the start with an illegal instruction (exit 132). README, Build and test names it and the build argument for other CPUs |
 | MF-RES-5 | met | nothing speaks against exclusive CPUs; not tested |
 | MF-RES-6 | met | README, Resources |
 | MF-RT-1 to MF-RT-5 | n/a | no real-time scheduling |

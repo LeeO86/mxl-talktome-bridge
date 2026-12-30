@@ -1,5 +1,7 @@
 #include "bridge/bridge.hpp"
 
+#include "mxl/domain.hpp"
+
 #include "util/jsonutil.hpp"
 #include "util/logging.hpp"
 #include "util/net.hpp"
@@ -88,6 +90,56 @@ picojson::value targetsValue(std::vector<TalkTarget> const& targets)
     }
     return picojson::value(list);
 }
+
+// The "video_return" of a channel in /api/v1/status.
+picojson::object videoReturnValue(VideoReturnStats const& s)
+{
+    auto const number = [](auto v) { return picojson::value(static_cast<double>(v)); };
+    picojson::object o;
+    o["state"] = picojson::value(s.state);
+    o["reason"] = picojson::value(s.reason);
+    o["port"] = picojson::value(s.port);
+    o["feed_id"] = number(s.feedId);
+    o["feed"] = picojson::value(s.feedName);
+    picojson::array feeds;
+    for (auto const& [id, name] : s.feeds)
+    {
+        picojson::object f;
+        f["id"] = number(id);
+        f["name"] = picojson::value(name);
+        feeds.emplace_back(f);
+    }
+    o["feeds"] = picojson::value(feeds);
+    o["codec"] = picojson::value(s.codec);
+    o["source"] = picojson::value(s.source);
+    o["rotation"] = number(s.rotation);
+    o["local_port"] = number(s.localPort);
+    o["fps"] = picojson::value(s.fps);
+    o["delay_ms"] = picojson::value(s.delayMs);
+    o["decode_ms"] = picojson::value(s.decodeMs);
+    o["pictures"] = number(s.pictures);
+    o["pictures_late"] = number(s.late);
+    o["pictures_skipped"] = number(s.skipped);
+    o["grains_picture"] = number(s.grainsPicture);
+    o["grains_black"] = number(s.grainsBlack);
+    o["grains_missed"] = number(s.grainsMissed);
+    o["packets"] = number(s.rtp.packets);
+    o["packets_lost"] = number(s.rtp.lost);
+    o["packets_recovered"] = number(s.rtp.recovered);
+    o["packets_retransmitted"] = number(s.retransmitted);
+    o["packets_malformed"] = number(s.rtp.malformed);
+    o["frames_dropped"] = number(s.rtp.dropped);
+    o["keyframe_requests"] = number(s.keyFrameRequests);
+    o["decoder_errors"] = number(s.decoderErrors);
+    picojson::object sync;
+    sync["active"] = picojson::value(s.sync.synced);
+    sync["limited"] = picojson::value(s.sync.limited);
+    sync["audio_delay_ms"] = picojson::value(s.sync.audioDelayMs);
+    sync["video_delay_ms"] = picojson::value(s.sync.videoDelayMs);
+    sync["error_ms"] = picojson::value(s.sync.errorMs);
+    o["sync"] = picojson::value(sync);
+    return o;
+}
 } // namespace
 
 bool newerThanTested(std::string const& version)
@@ -114,6 +166,11 @@ Bridge::Bridge(EnvConfig const& env, SettingsStore& store, MxlDomain* output, Nm
     api_->setToken(store.token());
     pool_ = std::make_unique<PortPool>(env.rtpPortMin, env.rtpPortMax);
     engine_ = std::make_unique<MediaEngine>(env, output, store.get().excludeOwnPorts);
+
+    for (int const n : env.videoReturnChannels)
+    {
+        videoReturns_[n] = std::make_unique<VideoReturn>(env, n, output);
+    }
 
     ctx_.api = api_.get();
     ctx_.env = env;
@@ -148,6 +205,20 @@ Bridge::Bridge(EnvConfig const& env, SettingsStore& store, MxlDomain* output, Nm
         }
         return std::make_pair(std::string(), std::string());
     };
+    ctx_.videoReturn = [this](int n) {
+        auto const it = videoReturns_.find(n);
+        return it == videoReturns_.end() ? nullptr : it->second.get();
+    };
+    ctx_.videoReturnFeed = [this](int n) {
+        for (auto const& c : store_.get().channels)
+        {
+            if (c.number == n)
+            {
+                return c.videoReturnFeedId;
+            }
+        }
+        return 0;
+    };
     ctx_.pauseWithoutInput = [this](int n) {
         for (auto const& c : store_.get().channels)
         {
@@ -173,16 +244,42 @@ void Bridge::start()
 {
     settingsChanged();
     engine_->start();
+    // A killed run with another VIDEO_RETURN_FORMAT or VIDEO_RETURN_CHANNELS can have left its flows.
+    for (int n = 1; n <= env_.channels; ++n)
+    {
+        for (auto const& format : videoReturnFormats())
+        {
+            auto const flow = ids_.videoReturnFlow(n, format);
+            bool const used = videoReturns_.count(n) != 0 && format.signature() == env_.videoReturnFormat.signature();
+            if (!used && removeDeadFlow(output_->path(), flow))
+            {
+                log::info("return_flow_left_removed", {{"channel", std::to_string(n)}, {"flow", flow}});
+            }
+        }
+    }
+    for (auto const& [n, video] : videoReturns_)
+    {
+        video->start();
+    }
     running_.store(true);
     thread_ = std::thread([this] { run(); });
 }
 
-void Bridge::stopMedia()
+bool Bridge::flowsReady() const
 {
+    return engine_->flowsReady() && std::all_of(videoReturns_.begin(), videoReturns_.end(), [](auto const& item) { return item.second->flowReady(); });
+}
+
+bool Bridge::stopMedia()
+{
+    for (auto const& [n, video] : videoReturns_)
+    {
+        video->requestStop();
+    }
     engine_->stop();
     if (ctx_.stopping.exchange(true))
     {
-        return;
+        return true;
     }
     std::vector<std::shared_ptr<FeedVideo>> videos;
     {
@@ -210,6 +307,12 @@ void Bridge::stopMedia()
     {
         log::info("feed_video_released");
     }
+    bool ended = true;
+    for (auto const& [n, video] : videoReturns_)
+    {
+        ended = video->stop(static_cast<int>(std::max<std::int64_t>(end - monoNowMs(), 0))) && ended;
+    }
+    return ended;
 }
 
 void Bridge::stop()
@@ -284,6 +387,10 @@ void Bridge::settingsChanged()
         f.audioDomainId = c.audioDomainId;
         f.audioFlowId = c.audioFlowId;
         flows.push_back(f);
+        if (auto const it = videoReturns_.find(c.number); it != videoReturns_.end())
+        {
+            it->second->setFlow(channelName(c), ids_.videoReturnFlow(c.number, env_.videoReturnFormat), c.videoReturnEnabled);
+        }
     }
     engine_->setChannels(flows);
     engine_->setExcludeOwnPorts(settings.excludeOwnPorts);
@@ -687,6 +794,7 @@ std::string Bridge::statusJson() const
             co["late"] = picojson::value(static_cast<double>(c.jitter.late));
             co["lost"] = picojson::value(static_cast<double>(c.jitter.lost));
             co["concealed"] = picojson::value(static_cast<double>(c.jitter.concealed));
+            co["sync_delay_ms"] = picojson::value(c.jitter.syncDelayMs);
             consumers.emplace_back(co);
         }
         o["consumers"] = picojson::value(consumers);
@@ -729,6 +837,15 @@ std::string Bridge::statusJson() const
             o["late_out"] = picojson::value(static_cast<double>(st->lateOut.load()));
             o["return_blocks"] = picojson::value(static_cast<double>(st->blocksOut.load()));
             o["return_db"] = picojson::value(st->returnDb.load());
+        }
+        if (auto const it = videoReturns_.find(c.number); it != videoReturns_.end())
+        {
+            auto video = videoReturnValue(it->second->stats());
+            video["flow_id"] = picojson::value(ids_.videoReturnFlow(c.number, env_.videoReturnFormat));
+            video["format"] = picojson::value(env_.videoReturnFormat.label());
+            video["enabled"] = picojson::value(c.videoReturnEnabled);
+            video["wanted_feed_id"] = picojson::value(static_cast<double>(c.videoReturnFeedId));
+            o["video_return"] = picojson::value(video);
         }
         channels.emplace_back(o);
     }
@@ -920,6 +1037,48 @@ std::string Bridge::metricsText() const
     for (auto const& c : store_.get().channels)
     {
         m << p << "sender_enabled{channel=\"" << c.number << "\",sender=\"return\"} " << (c.returnEnabled ? 1 : 0) << "\n";
+        if (videoReturns_.count(c.number) != 0)
+        {
+            m << p << "sender_enabled{channel=\"" << c.number << "\",sender=\"video_return\"} " << (c.videoReturnEnabled ? 1 : 0) << "\n";
+        }
+    }
+    if (!videoReturns_.empty())
+    {
+        std::map<int, VideoReturnStats> videos;
+        for (auto const& [n, video] : videoReturns_)
+        {
+            videos[n] = video->stats();
+        }
+        auto const family = [&](std::string const& name, std::string const& type, std::string const& help, auto const& lines) {
+            m << "# HELP " << p << "video_return_" << name << " " << help << "\n# TYPE " << p << "video_return_" << name << " " << type << "\n";
+            for (auto const& [n, s] : videos)
+            {
+                for (auto const& [label, value] : lines(s))
+                {
+                    m << p << "video_return_" << name << "{channel=\"" << n << "\"" << label << "} " << value << "\n";
+                }
+            }
+        };
+        using Lines = std::vector<std::pair<std::string, double>>;
+        family("up", "gauge", "1 while pictures of a feed are written.", [](VideoReturnStats const& s) { return Lines{{"", s.state == "running" ? 1.0 : 0.0}}; });
+        family("grains_total", "counter", "Grains of the feed video return: with a picture, black, or not written in time.", [](VideoReturnStats const& s) {
+            return Lines{{",kind=\"picture\"", static_cast<double>(s.grainsPicture)}, {",kind=\"black\"", static_cast<double>(s.grainsBlack)},
+                {",kind=\"missed\"", static_cast<double>(s.grainsMissed)}};
+        });
+        family("pictures_total", "counter", "Pictures from TalkToMe: converted, late for their grain, skipped (too slow), dropped (incomplete).",
+            [](VideoReturnStats const& s) {
+                return Lines{{",kind=\"converted\"", static_cast<double>(s.pictures)}, {",kind=\"late\"", static_cast<double>(s.late)},
+                    {",kind=\"skipped\"", static_cast<double>(s.skipped)}, {",kind=\"dropped\"", static_cast<double>(s.rtp.dropped)}};
+            });
+        family("packets_total", "counter", "RTP packets of the feed video: received, lost, malformed, and sent again on request.", [](VideoReturnStats const& s) {
+            return Lines{{",kind=\"received\"", static_cast<double>(s.rtp.packets)}, {",kind=\"lost\"", static_cast<double>(s.rtp.lost)},
+                {",kind=\"malformed\"", static_cast<double>(s.rtp.malformed)}, {",kind=\"retransmitted\"", static_cast<double>(s.retransmitted)}};
+        });
+        family("keyframe_requests_total", "counter", "Key frames asked for (RTCP PLI).", [](VideoReturnStats const& s) { return Lines{{"", static_cast<double>(s.keyFrameRequests)}}; });
+        family("decoder_errors_total", "counter", "Frames that the decoder refused.", [](VideoReturnStats const& s) { return Lines{{"", static_cast<double>(s.decoderErrors)}}; });
+        family("delay_seconds", "gauge", "From the last packet of a picture to its MXL time (mean).", [](VideoReturnStats const& s) { return Lines{{"", s.delayMs / 1000}}; });
+        family("audio_delay_seconds", "gauge", "How much later the feed's audio plays so that it fits the video.", [](VideoReturnStats const& s) { return Lines{{"", s.sync.audioDelayMs / 1000}}; });
+        family("sync_error_seconds", "gauge", "Audio minus video of the feed on the MXL time line; above 0 the sound is late.", [](VideoReturnStats const& s) { return Lines{{"", s.sync.errorMs / 1000}}; });
     }
     auto const t = tally_.snapshot();
     m << "# TYPE " << p << "tally_refused_total counter\n";

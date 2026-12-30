@@ -7,6 +7,7 @@
 #include "ttm/api.hpp"
 #include "ttm/sse.hpp"
 #include "video/feed.hpp"
+#include "video/return.hpp"
 
 #include <atomic>
 #include <condition_variable>
@@ -44,6 +45,10 @@ struct BridgeContext
     // channel's IS-05 video connection {domain id, flow id}.
     std::function<int(std::string const&)> channelOfVideoSource;
     std::function<std::pair<std::string, std::string>(int)> videoFlow;
+    // F13: the feed video return of channel n (null: not in VIDEO_RETURN_CHANNELS), and the feed chosen in
+    // the settings (0 = the first one).
+    std::function<VideoReturn*(int)> videoReturn;
+    std::function<int(int)> videoReturnFeed;
     // F11: true when channel n is set to pause the producer while its MXL input is missing.
     std::function<bool(int)> pauseWithoutInput;
     // The bridge is stopping: no feed video starts any more.
@@ -122,6 +127,14 @@ private:
     void sseLoop(std::string sessionId, std::uint64_t generation);
     void handleEvent(BridgeEvent const& event);
     void ensureConsumer(ProducerInfo const& producer);
+    // Feed video return (F13): takes note of a producer or its end, then evaluateVideoReturn() connects,
+    // changes or ends the consumer.
+    void addVideoProducer(ProducerInfo const& producer);
+    void dropVideoProducer(std::string const& producerId);
+    void evaluateVideoReturn();
+    bool consumeVideo(VideoReturn& into, std::string const& session, ProducerInfo const& producer);
+    void endVideoReturn(std::string const& session);
+    [[nodiscard]] VideoReturn* videoReturn() const;
     void dropConsumerByProducer(std::string const& producerId);
     void reconcile();
     void evaluateTalk();
@@ -184,5 +197,11 @@ private:
     bool videoActive_ = false;
     bool videoDirty_ = false; // video source or "Allow Feed-Video" changed during the session
     void startVideo(std::string const& session, TtmPort const& config);
+    // User ports: the video of the feeds they hear (F13).
+    bool videoReturnSupported_ = false;            // the server's answer
+    std::vector<ProducerInfo> videoProducers_;     // in the order in which they came
+    std::map<std::string, std::int64_t> videoNextTryMs_; // producers that could not be consumed
+    std::string videoProducerId_; // the consumed one, "" = none
+    std::string videoConsumerId_;
 };
 } // namespace ttb

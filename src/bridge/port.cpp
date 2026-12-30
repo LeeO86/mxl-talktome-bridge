@@ -18,6 +18,7 @@ constexpr int kReconcileMs = 30'000;
 constexpr int kVoxReleaseMs = 300;
 constexpr int kMaxBackoffMs = 30'000;
 constexpr int kFirstByteTimeoutMs = 5'000;
+constexpr int kVideoRetryMs = 3'000;
 
 std::uint32_t randomSsrc()
 {
@@ -287,6 +288,7 @@ void Port::run()
             lastReconcile = now;
             reconcile();
         }
+        evaluateVideoReturn();
         evaluateTalk();
         evaluateFeedPause();
         bool videoChanged = false;
@@ -312,7 +314,8 @@ bool Port::setup()
         config = config_;
         videoDirty_ = false; // the new session reads the current video settings
     }
-    auto const session = ctx_.api->createSession(ctx_.bridgeId(), config.id);
+    auto* const videoInto = videoReturn();
+    auto const session = ctx_.api->createSession(ctx_.bridgeId(), config.id, videoInto != nullptr);
     if (!session.ok())
     {
         if (session.status == 401 || session.status == 403)
@@ -342,7 +345,14 @@ bool Port::setup()
         seenSet_.clear();
         events_.clear();
         failedProducers_.clear();
+        videoReturnSupported_ = session.value->feedVideo;
+        videoProducers_.clear();
+        videoNextTryMs_.clear();
         error_.clear();
+    }
+    if (videoInto != nullptr && !session.value->feedVideo)
+    {
+        log::warn("feed_video_return_unsupported", {{"port", config.id}, {"detail", "this TalkToMe does not give feed video to bridges"}});
     }
     log::info("talktome_session", {{"port", config.id}, {"session", session.value->id}, {"events", toName(ctx_.eventsMode())}});
     if (ctx_.eventsMode() != EventsMode::Poll)
@@ -499,10 +509,12 @@ void Port::teardown(bool deleteSession, std::string const& reason)
         video_.reset();
         videoActive_ = false;
     }
+    endVideoReturn({}); // the consumer goes with the session
     std::string session;
     {
         std::lock_guard const lock(mu_);
         session = sessionId_;
+        videoProducers_.clear();
         sessionId_.clear();
         producerId_.clear();
         sendReady_ = false;
@@ -602,16 +614,26 @@ void Port::handleEvent(BridgeEvent const& event)
     auto const& p = event.payload;
     if (event.event == "new-producer")
     {
-        ensureConsumer(parseProducer(p));
+        auto const producer = parseProducer(p);
+        if (producer.video)
+        {
+            addVideoProducer(producer);
+        }
+        else
+        {
+            ensureConsumer(producer);
+        }
     }
     else if (event.event == "producer-closed")
     {
+        dropVideoProducer(json::fieldString(p, "producerId"));
         dropConsumerByProducer(json::fieldString(p, "producerId"));
     }
     else if (event.event == "consumer-closed")
     {
         auto const producer = json::fieldString(p, "producerId");
         auto const consumer = json::fieldString(p, "consumerId");
+        dropVideoProducer(producer);
         std::lock_guard const lock(mu_);
         for (auto it = consumerByProducer_.begin(); it != consumerByProducer_.end(); ++it)
         {
@@ -864,6 +886,7 @@ void Port::ensureConsumer(ProducerInfo const& producer)
     media->serverIp = consumer.value->ip;
     media->serverPort = consumer.value->port;
     media->localSsrc = randomSsrc();
+    media->ssrc = consumer.value->ssrc;
     media->pool = ctx_.pool;
     if (!ctx_.pool->acquire(media->socket))
     {
@@ -954,6 +977,11 @@ void Port::reconcile()
     for (auto const& p : *list.value)
     {
         active.insert(p.producerId);
+        if (p.video)
+        {
+            addVideoProducer(p);
+            continue;
+        }
         ensureConsumer(p);
         std::lock_guard const lock(mu_);
         if (consumerByProducer_.count(p.producerId) != 0)
@@ -972,10 +1000,270 @@ void Port::reconcile()
                 stale.push_back(producer);
             }
         }
+        for (auto const& producer : videoProducers_)
+        {
+            if (active.count(producer.producerId) == 0)
+            {
+                stale.push_back(producer.producerId);
+            }
+        }
     }
     for (auto const& producer : stale)
     {
+        dropVideoProducer(producer);
         dropConsumerByProducer(producer);
+    }
+}
+
+VideoReturn* Port::videoReturn() const
+{
+    std::lock_guard const lock(mu_);
+    return config_.kind == "user" && ctx_.videoReturn ? ctx_.videoReturn(channelOfDevice(config_.outputDevice, "out")) : nullptr;
+}
+
+void Port::addVideoProducer(ProducerInfo const& producer)
+{
+    std::lock_guard const lock(mu_);
+    if (producer.producerId.empty() || producer.appType != "feed")
+    {
+        return;
+    }
+    // Announced again: it can be allowed now.
+    videoNextTryMs_.erase(producer.producerId);
+    for (auto& known : videoProducers_)
+    {
+        if (known.producerId == producer.producerId)
+        {
+            known = producer;
+            return;
+        }
+    }
+    videoProducers_.push_back(producer);
+}
+
+void Port::dropVideoProducer(std::string const& producerId)
+{
+    std::lock_guard const lock(mu_);
+    videoNextTryMs_.erase(producerId);
+    std::erase_if(videoProducers_, [&](ProducerInfo const& p) { return p.producerId == producerId; });
+}
+
+// Feed video return (F13): keeps the channel's output on the first feed with video that the port gets, or
+// on the feed of the settings, and the audio of the same feed in step with it.
+void Port::evaluateVideoReturn()
+{
+    auto* const into = videoReturn();
+    if (into == nullptr)
+    {
+        return;
+    }
+    std::string session;
+    std::string id;
+    std::string current;
+    std::string currentConsumer;
+    std::optional<ProducerInfo> next;
+    std::string audioProducer;
+    std::string state = "waiting";
+    std::string reason = "no feed with video is assigned to this port and active";
+    std::vector<std::pair<int, std::string>> feeds;
+    bool currentWanted = false;
+    {
+        int const wantedFeed = ctx_.videoReturnFeed ? ctx_.videoReturnFeed(channelOfDevice(config().outputDevice, "out")) : 0;
+        auto const now = monoNowMs();
+        std::lock_guard const lock(mu_);
+        if (sessionId_.empty())
+        {
+            return;
+        }
+        session = sessionId_;
+        id = config_.id;
+        current = videoProducerId_;
+        currentConsumer = videoConsumerId_;
+        for (auto const& p : videoProducers_)
+        {
+            if (std::none_of(feeds.begin(), feeds.end(), [&](auto const& f) { return f.first == p.appId; }))
+            {
+                feeds.emplace_back(p.appId, p.speakerName);
+            }
+            if (wantedFeed != 0 && p.appId != wantedFeed)
+            {
+                continue;
+            }
+            auto const retry = videoNextTryMs_.find(p.producerId);
+            if (p.producerId == current)
+            {
+                currentWanted = true;
+            }
+            else if (retry != videoNextTryMs_.end() && now < retry->second)
+            {
+                state.clear(); // the note of the failed try stays
+            }
+            else if (!next)
+            {
+                next = p;
+            }
+        }
+        if (!videoReturnSupported_)
+        {
+            state = "unsupported";
+            reason = "this TalkToMe does not give feed video to bridges: it is too old";
+        }
+        else if (!VideoReturn::available())
+        {
+            state = "error";
+            reason = "built without FFmpeg";
+            next.reset();
+        }
+        else if (wantedFeed != 0 && !next && !state.empty())
+        {
+            reason = "feed " + std::to_string(wantedFeed) + " has no video now, or is not assigned to this port";
+        }
+    }
+    if (!into->claim(id))
+    {
+        return; // another port plays into this channel
+    }
+    into->setFeeds(id, feeds);
+    if (!current.empty() && !currentWanted)
+    {
+        endVideoReturn(session);
+        current.clear();
+    }
+    if (current.empty())
+    {
+        if (!next)
+        {
+            if (!state.empty())
+            {
+                into->note(id, state, reason);
+            }
+            return;
+        }
+        if (!consumeVideo(*into, session, *next))
+        {
+            return;
+        }
+    }
+    // The audio of the same feed, best from the same client.
+    std::shared_ptr<AvSync> sync;
+    {
+        std::lock_guard const lock(mu_);
+        auto const video = std::find_if(videoProducers_.begin(), videoProducers_.end(), [&](ProducerInfo const& p) { return p.producerId == videoProducerId_; });
+        for (auto const& [producerId, source] : sources_)
+        {
+            if (video != videoProducers_.end() && source.appType == "feed" && source.appId == video->appId && (audioProducer.empty() || source.peerId == video->peerId))
+            {
+                audioProducer = producerId;
+            }
+        }
+        sync = audioProducer.empty() ? nullptr : into->sync();
+    }
+    media_->setSync(std::move(sync), audioProducer);
+}
+
+// Creates the consumer of a feed's video and hands it to the channel's output.
+bool Port::consumeVideo(VideoReturn& into, std::string const& session, ProducerInfo const& producer)
+{
+    auto const portId = config().id;
+    auto const failed = [&](std::string const& state, std::string const& reason, int retryMs) {
+        into.note(portId, state, reason);
+        log::warn("feed_video_return_failed", {{"port", portId}, {"feed", std::to_string(producer.appId)}, {"reason", reason}});
+        std::lock_guard const lock(mu_);
+        videoNextTryMs_[producer.producerId] = monoNowMs() + retryMs;
+        return false;
+    };
+    auto const consumer = ctx_.api->createVideoConsumer(session, producer.producerId);
+    if (!consumer.ok())
+    {
+        if (consumer.status == 403)
+        {
+            // Not an error of the session: TalkToMe announces the producer again when it is allowed.
+            return failed("refused", "TalkToMe refuses the video: the feed is not assigned to the bridge user, or feed video is not allowed", kReconcileMs);
+        }
+        return failed("error", "consumer: " + consumer.error + " (HTTP " + std::to_string(consumer.status) + ")", kVideoRetryMs);
+    }
+    auto const& c = *consumer.value;
+    auto source = std::make_unique<VideoReturnSource>();
+    source->feedId = producer.appId;
+    source->feedName = producer.speakerName;
+    if (c.mimeType == "video/VP8")
+    {
+        source->codec = VideoCodec::Vp8;
+    }
+    else if (c.mimeType == "video/H264")
+    {
+        source->codec = VideoCodec::H264;
+    }
+    else
+    {
+        ctx_.api->deleteConsumer(session, c.id);
+        return failed("error", "the feed sends " + c.mimeType + ", only VP8 and H.264 are supported", kReconcileMs);
+    }
+    source->payloadType = c.payloadType;
+    source->ssrc = c.ssrc;
+    source->rtxPayloadType = c.rtxPayloadType;
+    source->rtxSsrc = c.rtxSsrc;
+    source->orientationId = c.orientationId;
+    source->serverIp = c.ip;
+    source->serverPort = c.port;
+    source->localSsrc = randomSsrc();
+    if (!ctx_.pool->acquire(source->socket))
+    {
+        ctx_.api->deleteConsumer(session, c.id);
+        return failed("error", "no free RTP port (RTP_PORT_MIN, RTP_PORT_MAX)", kVideoRetryMs);
+    }
+    source->pool = ctx_.pool;
+    source->localPort = source->socket.localPort();
+    // The RTP handshake, as for audio (see ensureConsumer); the receiver then repeats it every second.
+    auto const rr = buildRtcpReceiverReport(source->localSsrc);
+    for (int i = 0; i < 3; ++i)
+    {
+        source->socket.sendTo(source->serverIp, source->serverPort, rr.data(), rr.size());
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+    into.connect(std::move(source));
+    {
+        std::lock_guard const lock(mu_);
+        videoProducerId_ = producer.producerId;
+        videoConsumerId_ = c.id;
+    }
+    auto const resumed = ctx_.api->resumeConsumer(session, c.id);
+    if (!resumed.ok())
+    {
+        endVideoReturn(session);
+        return failed("error", "consumer resume: " + resumed.error + " (HTTP " + std::to_string(resumed.status) + ")", kVideoRetryMs);
+    }
+    log::info("feed_video_return", {{"port", portId}, {"feed", std::to_string(producer.appId)}, {"name", producer.speakerName}, {"codec", c.mimeType}, {"consumer", c.id}});
+    return true;
+}
+
+// Ends the consumer. Without a session (it is gone, or goes) the port also gives the channel back.
+void Port::endVideoReturn(std::string const& session)
+{
+    auto* const into = videoReturn();
+    if (into == nullptr)
+    {
+        return;
+    }
+    std::string consumer;
+    std::string id;
+    {
+        std::lock_guard const lock(mu_);
+        id = config_.id;
+        videoProducerId_.clear();
+        consumer = std::exchange(videoConsumerId_, {});
+    }
+    media_->setSync(nullptr, {});
+    if (session.empty())
+    {
+        into->release(id);
+        return;
+    }
+    if (!consumer.empty())
+    {
+        into->disconnect();
+        ctx_.api->deleteConsumer(session, consumer);
+        log::info("feed_video_return_ended", {{"port", id}, {"consumer", consumer}});
     }
 }
 

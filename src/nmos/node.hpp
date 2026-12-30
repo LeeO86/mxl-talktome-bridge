@@ -11,7 +11,8 @@
 namespace ttb
 {
 // The IS-04/IS-05 node (SPECIFICATION.md F3–F5, §6, §11.1): per virtual channel a talk audio
-// receiver, a feed video receiver and the return audio sender, all MXL transport (BCP-007-03).
+// receiver, a feed video receiver and the return audio sender, and with VIDEO_RETURN_CHANNELS a feed video
+// return sender (F13), all MXL transport (BCP-007-03).
 class NmosNode
 {
 public:
@@ -26,8 +27,9 @@ public:
     };
     using ChannelsFn = std::function<std::vector<ChannelSettings>()>;
     using ActivationFn = std::function<void(Activation const&)>;
-    // IS-05 activated a return sender; `client` is the address that sent the request.
-    using SenderFn = std::function<void(int channel, bool enable, std::string const& senderId, std::string const& client)>;
+    // IS-05 activated a return sender, of the audio or of the feed video; `client` is the address that sent
+    // the request.
+    using SenderFn = std::function<void(int channel, bool video, bool enable, std::string const& senderId, std::string const& client)>;
 
     NmosNode(EnvConfig const& env, NmosIds ids, std::string outputDomainId, ChannelsFn channels, ActivationFn onActivation, SenderFn onSender);
     ~NmosNode();

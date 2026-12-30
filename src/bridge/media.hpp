@@ -4,6 +4,7 @@
 #include "audio/jitter.hpp"
 #include "audio/opus.hpp"
 #include "config/config.hpp"
+#include "media/avsync.hpp"
 #include "rtp/rtp.hpp"
 #include "ttm/api.hpp"
 #include "util/heartbeat.hpp"
@@ -52,8 +53,10 @@ struct ConsumerMedia
     std::string serverIp;
     int serverPort = 0;
     std::uint32_t localSsrc = 0;
+    std::uint32_t ssrc = 0; // of the media, as TalkToMe names it (0 = not named)
     std::int64_t lastKeepaliveMs = 0;
     JitterBuffer jitter;
+    SenderClock clock; // from the RTCP sender reports, for the lip sync
 };
 
 // What the port's control thread tells the media engine (copied once per tick).
@@ -115,6 +118,8 @@ public:
     void removeConsumer(std::string const& consumerId);
     void removeAllConsumers();
     void setConsumerGain(std::string const& producerId, float gain);
+    // Lip sync (F13): the audio of this producer waits for the video of its feed. Null: no audio does.
+    void setSync(std::shared_ptr<AvSync> sync, std::string const& producerId);
     [[nodiscard]] std::vector<ConsumerSnapshot> consumers() const;
     [[nodiscard]] std::string const& id() const { return id_; }
     PortMediaStats stats;
@@ -128,6 +133,8 @@ private:
     std::vector<std::string> removes_;
     bool removeAll_ = false;
     std::map<std::string, float> gains_;
+    std::shared_ptr<AvSync> sync_;
+    std::string syncProducer_;
     std::vector<ConsumerSnapshot> snapshot_;
 
     // Engine thread only.

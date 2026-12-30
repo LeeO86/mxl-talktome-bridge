@@ -1,8 +1,11 @@
 #pragma once
 
+#include "media/format.hpp"
+
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -72,6 +75,9 @@ struct EnvConfig
     int talkReadOffsetMs = 30;
     std::string videoEncoder = "auto";
     int videoBitrateKbps = 2400;
+    // F13: the channels with a feed video return, and the fixed format of their flows.
+    std::set<int> videoReturnChannels;
+    VideoFormat videoReturnFormat;
 };
 
 // One virtual channel's settings, kept in bridge.json.
@@ -93,6 +99,10 @@ struct ChannelSettings
     std::string videoSenderId;
     // IS-05 master_enable of the return sender: false = its flow is not written.
     bool returnEnabled = true;
+    // The same for the feed video return sender (F13, only used with VIDEO_RETURN_CHANNELS).
+    bool videoReturnEnabled = true;
+    // The TalkToMe feed whose video the channel takes; 0 = the first one the port gets.
+    int videoReturnFeedId = 0;
 };
 
 // One tally mapping: TSL index (0-based) → TalkToMe user login name (F12). Order = priority.
@@ -124,6 +134,8 @@ using EnvLookup = std::map<std::string, std::string>;
 
 // Reads the process environment into a map (the parser takes a map, so tests need no setenv).
 EnvLookup processEnv();
+// The formats of VIDEO_RETURN_FORMAT, for example 1080p50.
+std::vector<VideoFormat> videoReturnFormats();
 EnvConfig parseEnv(EnvLookup const& env, ConfigError& error);
 char const* toName(EventsMode mode);
 char const* toName(NoInputMode mode);

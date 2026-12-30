@@ -160,6 +160,41 @@ std::string stateDir(EnvLookup const& env, std::string const& fallback, ConfigEr
     return !older.empty() ? older : (!standard.empty() ? standard : fallback);
 }
 
+// VIDEO_RETURN_CHANNELS: "all", "none", or numbers and ranges: "1,3-4".
+std::set<int> channelList(EnvLookup const& env, std::string const& key, int channels, ConfigError& error)
+{
+    std::set<int> out;
+    auto const text = lower(trim(get(env, key)));
+    if (text.empty() || text == "none")
+    {
+        return out;
+    }
+    std::stringstream parts(text == "all" ? "1-" + std::to_string(channels) : text);
+    for (std::string part; std::getline(parts, part, ',');)
+    {
+        part = trim(part);
+        int first = 0;
+        int last = 0;
+        auto const* const end = part.data() + part.size();
+        auto read = std::from_chars(part.data(), end, first);
+        last = first;
+        if (read.ec == std::errc{} && read.ptr != end && *read.ptr == '-')
+        {
+            read = std::from_chars(read.ptr + 1, end, last);
+        }
+        if (part.empty() || read.ec != std::errc{} || read.ptr != end || first < 1 || last < first || last > channels)
+        {
+            error.messages.push_back(key + ": must be all, none, or channel numbers from 1 to " + std::to_string(channels) + " like 1,3-4 (got \"" + get(env, key) + "\")");
+            return {};
+        }
+        for (int n = first; n <= last; ++n)
+        {
+            out.insert(n);
+        }
+    }
+    return out;
+}
+
 std::string readSecretFile(std::string const& path, ConfigError& error)
 {
     std::ifstream in(path);
@@ -216,6 +251,23 @@ char const* toName(EventsMode mode)
 char const* toName(NoInputMode mode)
 {
     return mode == NoInputMode::Pause ? "pause" : "silence";
+}
+
+std::vector<VideoFormat> videoReturnFormats()
+{
+    std::vector<VideoFormat> out;
+    for (auto const& [width, height] : {std::pair{1280, 720}, std::pair{1920, 1080}})
+    {
+        for (auto const& rate : knownRates())
+        {
+            VideoFormat f;
+            f.width = width;
+            f.height = height;
+            f.rate = rate;
+            out.push_back(f);
+        }
+    }
+    return out;
 }
 
 EnvConfig parseEnv(EnvLookup const& env, ConfigError& error)
@@ -325,6 +377,24 @@ EnvConfig parseEnv(EnvLookup const& env, ConfigError& error)
     }
     c.videoBitrateKbps = intVar(env, "VIDEO_BITRATE_KBPS", c.videoBitrateKbps, 300, 8000, error);
 
+    c.videoReturnChannels = channelList(env, "VIDEO_RETURN_CHANNELS", c.channels, error);
+    auto const format = lower(trim(get(env, "VIDEO_RETURN_FORMAT", "1080p50")));
+    std::string formats;
+    bool knownFormat = false;
+    for (auto const& f : videoReturnFormats())
+    {
+        formats += (formats.empty() ? "" : ", ") + f.label();
+        if (f.label() == format)
+        {
+            c.videoReturnFormat = f;
+            knownFormat = true;
+        }
+    }
+    if (!knownFormat)
+    {
+        error.messages.push_back("VIDEO_RETURN_FORMAT: must be one of " + formats + " (got \"" + format + "\")");
+    }
+
     // Unique ports: web, NMOS (+1 for its WebSocket), and TSL when on.
     std::map<int, std::string> tcp{{c.webPort, "WEB_PORT"}};
     auto addTcp = [&](int port, std::string const& name) {
@@ -351,6 +421,11 @@ std::string environmentJson(EnvLookup const& env, EnvConfig const& c)
 {
     auto const b = [](bool v) { return std::string(v ? "true" : "false"); };
     auto const i = [](long long v) { return std::to_string(v); };
+    std::string videoReturns;
+    for (int const n : c.videoReturnChannels)
+    {
+        videoReturns += (videoReturns.empty() ? "" : ",") + std::to_string(n);
+    }
     // name, effective value, secret
     std::vector<std::tuple<std::string, std::string, bool>> const rows{
         {"WEB_PORT", i(c.webPort), false},
@@ -394,6 +469,8 @@ std::string environmentJson(EnvLookup const& env, EnvConfig const& c)
         {"TALK_READ_OFFSET_MS", i(c.talkReadOffsetMs), false},
         {"VIDEO_ENCODER", c.videoEncoder, false},
         {"VIDEO_BITRATE_KBPS", i(c.videoBitrateKbps), false},
+        {"VIDEO_RETURN_CHANNELS", videoReturns.empty() ? "none" : videoReturns, false},
+        {"VIDEO_RETURN_FORMAT", c.videoReturnFormat.label(), false},
     };
     // Settings that can also come from another variable.
     std::map<std::string, std::string> const otherName{
@@ -526,6 +603,8 @@ BridgeSettings parseSettings(std::string const& text, int channels, ConfigError&
                     c.audioSenderId = json::fieldString(item, "audio_sender_id");
                     c.videoSenderId = json::fieldString(item, "video_sender_id");
                     c.returnEnabled = json::fieldBool(item, "return_enabled", true);
+                    c.videoReturnEnabled = json::fieldBool(item, "video_return_enabled", true);
+                    c.videoReturnFeedId = json::fieldInt(item, "video_return_feed_id", 0);
                     if (c.number < 1)
                     {
                         error.messages.push_back("bridge.json: channels[].number must be 1 or more");
@@ -535,6 +614,11 @@ BridgeSettings parseSettings(std::string const& text, int channels, ConfigError&
                     {
                         error.messages.push_back("bridge.json: channel " + std::to_string(c.number) + " audio_channels must be one or two indices from 1 to 64");
                         c.audioChannels = {1, 2};
+                    }
+                    if (c.videoReturnFeedId < 0)
+                    {
+                        error.messages.push_back("bridge.json: channel " + std::to_string(c.number) + " video_return_feed_id must be 0 (the first feed) or a feed id");
+                        c.videoReturnFeedId = 0;
                     }
                     if (mode != "pause" && mode != "silence")
                     {
@@ -593,6 +677,8 @@ std::string settingsJson(BridgeSettings const& s)
         o["audio_sender_id"] = picojson::value(c.audioSenderId);
         o["video_sender_id"] = picojson::value(c.videoSenderId);
         o["return_enabled"] = picojson::value(c.returnEnabled);
+        o["video_return_enabled"] = picojson::value(c.videoReturnEnabled);
+        o["video_return_feed_id"] = picojson::value(static_cast<double>(c.videoReturnFeedId));
         channels.emplace_back(o);
     }
     root["channels"] = picojson::value(channels);

@@ -42,14 +42,15 @@ public:
     ~Bridge();
 
     void start();
-    // Stops the audio engine and releases its MXL readers and writers (§11.4 step 1).
-    void stopMedia();
+    // Stops the media and releases its MXL readers and writers (§11.4 step 1). False when a thread that
+    // writes into the own domain hangs: the domain must stay then.
+    bool stopMedia();
     // Closes the sessions and disconnects from TalkToMe; takes long when TalkToMe does not answer.
     void stop();
 
     [[nodiscard]] bool announced() const { return announced_.load(); }
     // The return flows exist (part of /readyz).
-    [[nodiscard]] bool flowsReady() const { return engine_->flowsReady(); }
+    [[nodiscard]] bool flowsReady() const;
     // TalkToMe answered the last announce or config call.
     [[nodiscard]] bool reachable() const { return reachable_.load(); }
     // Announced and every assigned port has a session (shown in /readyz).
@@ -86,6 +87,7 @@ private:
     std::unique_ptr<TtmApi> api_;
     std::unique_ptr<PortPool> pool_;
     std::unique_ptr<MediaEngine> engine_;
+    std::map<int, std::unique_ptr<VideoReturn>> videoReturns_; // by channel, fixed from the start (F13)
     BridgeContext ctx_;
     TalkToMeTally tally_;
 

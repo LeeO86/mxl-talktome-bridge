@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | MXL | `218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7` | `docker/Dockerfile`, `src/version.hpp` |
 | nmos-cpp | `fe303849527394b03bdedc8f161f377fe458bb62` | `docker/Dockerfile`, `src/version.hpp` |
-| FFmpeg | `n7.1.5` (LGPL build, encoders `h264_nvenc`, `libopenh264`) | `docker/Dockerfile` |
+| FFmpeg | `n7.1.5` (LGPL build, encoders `h264_nvenc`, `libopenh264`, decoders `vp8`, `h264`) | `docker/Dockerfile` |
 | nv-codec-headers | `n12.2.72.0` | `docker/Dockerfile` |
 | TalkToMe test images | v1.6.8, v1.6.9 (main), v1.6.10, by digest | `.github/workflows/ci.yaml`, `tests/integration/lib.sh` |
 
@@ -54,8 +54,26 @@ The MXL and nmos-cpp pins are the same as in mxl-webrtc-monitor and mxl-srt-gate
   panel's member levels, listen exclusions and stopped feeds. Kept from this repo: the soft limiter
   instead of a hard cut at ±1.
 
+- **Feed video return, codec facts.** FFmpeg reports the clamping bit of a VP8 frame as full range; the
+  bridge ignores it and takes VP8 as BT.601 limited range, which is what Chromium sends (checked with a
+  camera file whose colours are known). swscale only scales; matrix and range are converted on the way
+  into v210 (`src/video/picture.cpp`), because swscale would go through 8-bit RGB.
+- **Feed video return, losses.** Besides PLI the bridge uses the NACK with RTX that TalkToMe's
+  consumers offer: at 2 % loss no picture is lost, with PLI alone the picture would stand most of the time.
+- **Feed video return, lip sync.** Both streams' sender reports from TalkToMe carry the capture time as mediasoup
+  estimates it. The offset is the middle one of the last 9 reports. The look-ahead of Opus (6.5 ms) is counted, and
+  the sound follows the grains that the pictures really got, not their computed time. What a browser
+  does to sound or picture before it gives them a time cannot be seen: TalkToMe's commentary mode sends a
+  processed copy of the microphone, which is about 25 ms late against the camera.
+- **Feed video return, output.** Progressive 720 and 1080 lines with the rates of the other functions. No
+  interlaced output, no frame rate conversion.
+
 ## Open
 
+- Test 9 with a real TalkToMe and a browser is not in CI: no released TalkToMe image has the server side
+  yet. CI runs `feed_video_sync.py` with a stand-in, and the check that the pinned versions are told apart.
+- A phone and Safari (H.264 from a browser, turned pictures) were not tested; turned pictures and H.264
+  are tested with a second bridge as the sender.
 - Test 6 checks that TalkToMe receives the feed video RTP and that the bridge sends 25 fps; a
   check that a browser client decodes 720p25 is not automated.
 - Test 5 (netem) runs only in CI (it needs a root helper container with NET_ADMIN).
