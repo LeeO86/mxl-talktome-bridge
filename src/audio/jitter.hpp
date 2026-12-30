@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <optional>
 #include <vector>
 
 namespace ttb
@@ -20,6 +21,7 @@ struct JitterStats
     std::uint64_t slips = 0; // samples dropped or inserted for drift
     double depthMs = 0;      // smoothed audio held ahead of the playout point
     double targetMs = 0;
+    double syncDelayMs = 0; // held longer than the network needs, for the lip sync
     bool active = false;
 };
 
@@ -38,6 +40,9 @@ struct JitterStats
 //   hands out (linear interpolation across the block, so there is no click), preferably in quiet
 //   blocks. More than 40 ms too deep, it also drops whole blocks of silence (below −60 dBFS).
 //   Far off (more than 200 ms, a talker who paused, a restarted sender) it restarts playout.
+// - Lip sync: syncTo() names the playout point that fits the video. It can only make the depth greater
+//   than the target, at most by 400 ms. In the first 3 s of a talker the playout point moves there at once;
+//   later as with the drift: in quiet passages, whole blocks of silence at a time.
 class JitterBuffer
 {
 public:
@@ -50,7 +55,18 @@ public:
     bool pull(int frames, float gain, float* mix);
     [[nodiscard]] JitterStats const& stats() const { return stats_; }
 
+    // For the lip sync, all in RTP time (48 kHz samples, counted on over the 32-bit wrap).
+    // The first sample that the next pull() hands out.
+    [[nodiscard]] std::int64_t playPosition() const { return play_; }
+    // The place of the RTP time `ts`, which is near the newest packet.
+    [[nodiscard]] std::int64_t position(std::uint32_t ts) const { return newest_ + static_cast<std::int32_t>(ts - static_cast<std::uint32_t>(newest_)); }
+    // How many samples deeper than the network needs the buffer is now (0 = not at all).
+    [[nodiscard]] double extraDepth() const { return depth_ - jitterTarget_; }
+    // Where playPosition() should be now. For the next pull() only.
+    void syncTo(std::int64_t position) { syncTo_ = position; }
+
 private:
+    void step(std::int64_t samples);
     void restart(std::int64_t newestTs);
     bool fill(std::int64_t upTo);
     std::int64_t unwrap(std::uint32_t ts);
@@ -76,7 +92,10 @@ private:
     int idleSamples_ = 0;
     // (arrival, transit) pairs of the last 10 s for the target.
     std::deque<std::pair<std::int64_t, std::int64_t>> transits_;
-    int target_;
+    int jitterTarget_; // what the network needs
+    int target_;       // the same, or more for the lip sync
+    std::optional<std::int64_t> syncTo_;
+    int playedSamples_ = 0; // since the start of the talker, up to kFreshSamples
     int targetCountdown_ = 0;
     double depth_ = 0;
     double slipCredit_ = 0;

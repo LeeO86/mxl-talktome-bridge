@@ -36,6 +36,8 @@ add_library(ttb-core STATIC
     src/bridge/volume.cpp
     src/nmos/ids.cpp
     src/media/format.cpp
+    src/media/avsync.cpp
+    src/video/picture.cpp
 )
 target_include_directories(ttb-core PUBLIC src third_party)
 target_link_libraries(ttb-core PUBLIC Threads::Threads PkgConfig::OPUS PkgConfig::CURL)
@@ -57,6 +59,8 @@ if(TTB_BUILD_TESTS)
         tests/unit/test_tally.cpp
         tests/unit/test_h264.cpp
         tests/unit/test_depacketizer.cpp
+        tests/unit/test_picture.cpp
+        tests/unit/test_avsync.cpp
         tests/unit/test_volume.cpp
         tests/unit/test_domain.cpp
         src/mxl/domain_files.cpp

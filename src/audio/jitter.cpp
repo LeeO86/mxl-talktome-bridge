@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <utility>
 
 namespace ttb
 {
@@ -13,15 +15,29 @@ constexpr int kMaxConcealFrames = 5;
 constexpr std::int64_t kWindowSamples = 10 * kSampleRate; // 10 s of arrivals for the target
 constexpr int kIdleSamples = kSampleRate / 2;              // 500 ms without a packet = idle
 constexpr int kSlipThreshold = kSampleRate / 200;          // 5 ms off the target
+constexpr int kSyncThreshold = kSampleRate * 3 / 1000;     // the same with a lip sync: 3 ms
 constexpr int kResyncSamples = kSampleRate / 5;            // 200 ms off = restart playout
 constexpr double kQuietDb = -45.0;
 constexpr int kQuietWaitMax = 2 * kSampleRate; // slip in loud audio after 2 s without a quiet block
 constexpr int kCatchUpSamples = kSampleRate / 25;  // 40 ms too deep: drop silent blocks
 constexpr float kSilentPeak = 0.001F;             // −60 dBFS
+constexpr int kMaxSyncSamples = kSampleRate * 2 / 5; // 400 ms more depth for the lip sync
+constexpr int kFreshSamples = 3 * kSampleRate;       // until then the lip sync may jump
+
+float peakOf(std::deque<float>::const_iterator begin, std::deque<float>::const_iterator end)
+{
+    float peak = 0;
+    for (; begin != end; ++begin)
+    {
+        peak = std::max(peak, std::fabs(*begin));
+    }
+    return peak;
+}
 } // namespace
 
 JitterBuffer::JitterBuffer(int minMs, int maxMs)
-    : minSamples_(kSampleRate * minMs / 1000), maxSamples_(kSampleRate * maxMs / 1000), target_(kSampleRate * minMs / 1000)
+    : minSamples_(kSampleRate * minMs / 1000), maxSamples_(kSampleRate * maxMs / 1000), jitterTarget_(kSampleRate * minMs / 1000),
+      target_(kSampleRate * minMs / 1000)
 {
     stats_.targetMs = minMs;
 }
@@ -71,8 +87,8 @@ void JitterBuffer::updateTarget(std::int64_t arrivalSamples, std::int64_t ts)
     std::sort(sorted.begin(), sorted.end());
     auto const lo = sorted[sorted.size() / 100];
     auto const hi = sorted[sorted.size() - 1 - sorted.size() / 100];
-    target_ = static_cast<int>(std::clamp<std::int64_t>(hi - lo + frameSamples_, minSamples_, maxSamples_));
-    stats_.targetMs = target_ * 1000.0 / kSampleRate;
+    jitterTarget_ = static_cast<int>(std::clamp<std::int64_t>(hi - lo + frameSamples_, minSamples_, maxSamples_));
+    stats_.targetMs = jitterTarget_ * 1000.0 / kSampleRate;
 }
 
 void JitterBuffer::restart(std::int64_t newestTs)
@@ -218,8 +234,25 @@ bool JitterBuffer::fill(std::int64_t upTo)
     return real;
 }
 
+// Moves the playout point: forward over audio that is not played, or back, which plays silence first.
+void JitterBuffer::step(std::int64_t samples)
+{
+    if (samples > 0)
+    {
+        fill(play_ + samples);
+        pcm_.erase(pcm_.begin(), pcm_.begin() + static_cast<std::ptrdiff_t>(std::min(pcm_.size(), static_cast<std::size_t>(samples * kChannels))));
+    }
+    else
+    {
+        pcm_.insert(pcm_.begin(), static_cast<std::size_t>(-samples * kChannels), 0.0F);
+    }
+    play_ += samples;
+    depth_ -= static_cast<double>(samples);
+}
+
 bool JitterBuffer::pull(int frames, float gain, float* mix)
 {
+    auto const syncTo = std::exchange(syncTo_, std::nullopt);
     idleSamples_ += frames;
     bool const idle = !started_ || idleSamples_ >= kIdleSamples;
     stats_.active = !idle;
@@ -231,8 +264,24 @@ bool JitterBuffer::pull(int frames, float gain, float* mix)
             pcm_.clear();
         }
         stats_.depthMs = 0;
+        stats_.syncDelayMs = 0;
+        playedSamples_ = 0;
         return false;
     }
+
+    // The lip sync asks for a playout point: as a depth, never below what the network needs.
+    target_ = jitterTarget_;
+    if (syncTo)
+    {
+        double const asked = depth_ + static_cast<double>(play_ - *syncTo);
+        target_ = static_cast<int>(std::clamp(asked, static_cast<double>(jitterTarget_), static_cast<double>(jitterTarget_ + kMaxSyncSamples)));
+        if (auto const jump = std::llround(depth_ - target_); playedSamples_ < kFreshSamples && std::llabs(jump) > kSlipThreshold)
+        {
+            step(jump);
+        }
+    }
+    playedSamples_ = std::min(playedSamples_ + frames, kFreshSamples);
+    stats_.syncDelayMs = (target_ - jitterTarget_) * 1000.0 / kSampleRate;
 
     // Depth = audio held ahead of the playout point (decoded and still in packets). Only measured
     // while packets flow: at the end of a talk spurt the depth runs down on purpose.
@@ -241,7 +290,7 @@ bool JitterBuffer::pull(int frames, float gain, float* mix)
     {
         std::int64_t const ahead = newest_ + frameSamples_ - play_;
         depth_ += 0.02 * (static_cast<double>(ahead) - depth_);
-        if (std::fabs(static_cast<double>(ahead) - target_) > kResyncSamples)
+        if (ahead > target_ + kResyncSamples || ahead < jitterTarget_ - kResyncSamples)
         {
             restart(newest_);
             ++stats_.resyncs;
@@ -252,9 +301,21 @@ bool JitterBuffer::pull(int frames, float gain, float* mix)
     // Drift: read one sample more (too deep) or less (too shallow) per 100.
     int slip = 0;
     double const error = depth_ - target_;
-    if (flowing && std::fabs(error) > kSlipThreshold)
+    if (flowing && std::fabs(error) > (syncTo ? kSyncThreshold : kSlipThreshold))
     {
         slip = error > 0 ? std::max(1, frames / 100) : -std::max(1, frames / 100);
+    }
+    if (syncTo && flowing && error < -kCatchUpSamples)
+    {
+        // Far too early for the picture: stay on a silent block, which plays once more.
+        fill(play_ + frames);
+        auto const block = static_cast<std::ptrdiff_t>(std::min(pcm_.size(), static_cast<std::size_t>(frames * kChannels)));
+        if (peakOf(pcm_.begin(), pcm_.begin() + block) < kSilentPeak)
+        {
+            depth_ += frames;
+            stats_.slips += static_cast<std::uint64_t>(frames);
+            return true;
+        }
     }
     // Decode enough for both outcomes: the slip may be dropped below (loud audio), and then the
     // block plays `frames` samples even when it planned fewer.
@@ -293,12 +354,7 @@ bool JitterBuffer::pull(int frames, float gain, float* mix)
         auto const to = std::min(pcm_.size(), from + static_cast<std::size_t>(extra * kChannels));
         auto const begin = pcm_.begin() + static_cast<std::ptrdiff_t>(from);
         auto const end = pcm_.begin() + static_cast<std::ptrdiff_t>(to);
-        float peak = 0;
-        for (auto it = pcm_.begin(); it != end; ++it)
-        {
-            peak = std::max(peak, std::fabs(*it));
-        }
-        if (peak < kSilentPeak && to - from == static_cast<std::size_t>(extra * kChannels))
+        if (peakOf(pcm_.begin(), end) < kSilentPeak && to - from == static_cast<std::size_t>(extra * kChannels))
         {
             pcm_.erase(begin, end);
             play_ += extra;
