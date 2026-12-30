@@ -460,7 +460,7 @@ Lab results (TalkToMe 1.6.9, for the feed video return a build with the server s
 | Return while TalkToMe restarts | written without a gap (silence) |
 | Feed video return, 1080p50, from Chromium 131 (VP8, 15 fps) | 40 ms from the canvas to the MXL time of the grain, sound and picture 1 ms apart (median of 30); in the first 15 s up to 200 ms |
 | Feed video return, 1080p50, MXL → bridge (H.264, 25 fps) → TalkToMe → bridge → MXL | 60 ms (80 ms at 720p25), sound and picture 7 ms apart |
-| The same with 2 % and 10 % packet loss | no picture lost at 2 %; at 10 % 77 % of the pictures, the last one stays in between |
+| The same with 2 % and 10 % packet loss | no picture lost at 2 %; at 10 % 77 % of the pictures arrive: the last one stays in between, once it went to black for half a second |
 | Feed video, 1080p50 in | 25 fps; `h264_nvenc` on an NVIDIA A16, `libopenh264` without GPU; TalkToMe receives the video RTP |
 
 ## Resources

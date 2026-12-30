@@ -62,6 +62,8 @@ jobs:
         run: tests/integration/own_domain_overlap.sh mxl-talktome-bridge:ci
       - name: Source flows paused, deleted and replaced
         run: tests/integration/reopen.sh mxl-talktome-bridge:ci
+      - name: Feed video return, lip sync, faults and a thread that hangs
+        run: tests/integration/feed_video_sync.py mxl-talktome-bridge:ci
       - name: The look-up of flows does not delay the audio (16 channels, some room for a shared runner)
         run: tests/integration/tick.sh mxl-talktome-bridge:ci 16 20 8
 
@@ -100,3 +102,8 @@ jobs:
           NETEM: ${{ matrix.netem }}
           TTM_PUBLIC_IP: ${{ matrix.public_ip }}
         run: tests/integration/talktome.sh mxl-talktome-bridge:ci
+      # These versions do not give feed video to bridges: black is written, the status says why.
+      - name: Feed video return without server support
+        env:
+          TTM_IMAGE: ${{ matrix.image }}
+        run: tests/integration/feed_video_return.py mxl-talktome-bridge:ci old
