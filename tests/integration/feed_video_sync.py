@@ -113,7 +113,15 @@ def test_faults():
     lost = s["packets_lost"] - before["packets_lost"]
     check(m["missing"] == 0 and m["black"] == 0 and s["pictures"] - before["pictures"] > 360 and s["packets_retransmitted"] > before["packets_retransmitted"], "the picture goes on",
           {"pictures": s["pictures"] - before["pictures"], "sent again": s["packets_retransmitted"] - before["packets_retransmitted"], "lost": lost, "malformed": s["packets_malformed"]})
-    control(probes=0, loss=0)
+    control(probes=0, loss=0, damage=10)
+    before = video()
+    m = measure(20)
+    s = video()
+    errors = s["decoder_errors"] + s["packets_malformed"] - before["decoder_errors"] - before["packets_malformed"]
+    check(m["missing"] == 0 and errors > 0 and s["keyframe_requests"] > before["keyframe_requests"], "damaged packets: the flow goes on",
+          {"refused": errors, "pictures": s["pictures"] - before["pictures"], "key frames asked for": s["keyframe_requests"] - before["keyframe_requests"], "black": m["black"]})
+    control(damage=0)
+    time.sleep(3)
     lab.check_picture("after it", 12)
 
 

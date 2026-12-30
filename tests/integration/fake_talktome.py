@@ -7,7 +7,8 @@ goes from the first to the second as in mediasoup: another SSRC, a key frame fir
 report every second. The feed port's RTP times are MXL times (audio: sample index, video: grain time), so the reports
 say exactly when each picture and sample belongs, and the lip sync can be checked to the millisecond.
 
-GET /control?name=value sets: video_delay, audio_delay (ms), rotation (0, 90, 180, 270), loss (percent, video),
+GET /control?name=value sets: video_delay, audio_delay (ms), rotation (0, 90, 180, 270), loss and damage (percent of the video
+packets that are lost, or have wrong bytes),
 probes (1: packets with foreign SSRCs and garbage), refuse (1: 403 on the video consumer), support (0: no feedVideo
 in the answers), announced (0: the video producer is gone).
 """
@@ -26,7 +27,7 @@ from urllib.parse import parse_qsl, urlparse
 
 IP = sys.argv[1]
 TAI_NOW = lambda: time.clock_gettime(time.CLOCK_TAI)
-control = dict(video_delay=0, audio_delay=0, rotation=0, loss=0, probes=0, refuse=0, support=1, announced=1)
+control = dict(video_delay=0, audio_delay=0, rotation=0, loss=0, damage=0, probes=0, refuse=0, support=1, announced=1)
 lock = threading.RLock()
 bridges, events = {}, {}
 AUDIO, VIDEO = "audio-producer", "video-producer"
@@ -134,6 +135,11 @@ def forward(stream, data):
     media = ticks + ((timestamp - ticks + 2**31) % 2**32 - 2**31)
     if stream.last is None or media > stream.last:
         stream.last = media
+    if stream.name == "video" and random.random() * 100 < control["damage"]:
+        payload = bytearray(payload)
+        for _ in range(random.randrange(1, 20)):
+            payload[random.randrange(len(payload))] = random.getrandbits(8)
+        payload = bytes(payload)
     head = struct.pack("!BBHII", 0x80, marker | stream.payload, stream.sequence, (timestamp + stream.offset) % 2**32, stream.ssrc)
     if stream.name == "video" and marker:
         # urn:3gpp:video-orientation, id 8, on the last packet of a picture.
