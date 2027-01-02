@@ -35,6 +35,7 @@ struct DepacketizerStats
     std::uint64_t malformed = 0;  // payloads that break RFC 7741 or RFC 6184
     std::uint64_t frames = 0;     // whole frames given out
     std::uint64_t dropped = 0;    // frames not given out: incomplete, or without the key frame they need
+    std::uint64_t overflows = 0;  // times that the whole queue of frames was dropped: the decoder is too slow
 };
 
 // RTP packets of one video stream in, whole frames in order out: VP8 (RFC 7741) and H.264 (RFC 6184:
@@ -45,6 +46,9 @@ struct DepacketizerStats
 // several gaps run at the same time, so the delay never gets longer than one of them. A frame with a lost packet is dropped, and so
 // is every frame after it up to the next key frame, because they build on it: the caller shows the last
 // good picture and asks for a key frame while needKeyFrame() is true. So a broken picture is never shown.
+//
+// The whole frames wait for pop(). When the decoder is slower than the sender they would pile up: above 30
+// frames or 16 MB all of them are dropped, and the next key frame starts again.
 class VideoDepacketizer
 {
 public:
@@ -113,6 +117,7 @@ private:
     int rotation_ = 0;
     bool needKey_ = true;
     std::deque<EncodedFrame> frames_;
+    std::size_t frameBytes_ = 0;
     DepacketizerStats stats_;
 };
 } // namespace ttb

@@ -274,6 +274,44 @@ TEST_CASE("a gap waits from the time when it was first seen")
     CHECK(d.stats().lost == 3);
 }
 
+TEST_CASE("a decoder that is too slow: the queue of whole frames has a limit")
+{
+    VideoDepacketizer d(VideoCodec::Vp8);
+    Sender s;
+    std::size_t most = 0;
+    std::uint64_t taken = 0;
+    // 50 frames come, 20 are taken, again and again. A key frame comes when it is asked for, 10 frames later.
+    int asked = 0;
+    for (int i = 0; i < 10'000; ++i)
+    {
+        asked = d.needKeyFrame() ? asked + 1 : 0;
+        push(d, s.frame(vp8Payloads(vp8Frame(i == 0 || asked == 10, 2000), 1000)));
+        most = std::max(most, d.ready());
+        if (i % 50 < 20 && d.pop())
+        {
+            ++taken;
+        }
+    }
+    CHECK(most <= 30);
+    CHECK(taken > 2000); // it goes on
+    CHECK(d.stats().overflows > 10);
+    CHECK(d.stats().frames + d.stats().dropped >= 10'000);
+
+    // Big frames: the memory counts, not only the number.
+    VideoDepacketizer big(VideoCodec::Vp8);
+    std::size_t bytes = 0;
+    for (int i = 0; i < 20; ++i)
+    {
+        push(big, s.frame(vp8Payloads(vp8Frame(true, 3'000'000), 1000)));
+    }
+    while (auto const frame = big.pop())
+    {
+        bytes += frame->data.size();
+    }
+    CHECK(bytes <= 16U * 1024 * 1024);
+    CHECK(bytes >= 3'000'000);
+}
+
 TEST_CASE("another numbering starts again without a wait")
 {
     VideoDepacketizer d(VideoCodec::Vp8);

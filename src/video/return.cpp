@@ -39,6 +39,9 @@ constexpr int kHoldMs = 1500;
 // Pictures that wait for their grain. Enough for AvSync::kMaxDelayNs at 30 fps and some more.
 constexpr std::size_t kMaxQueue = 16;
 constexpr int kKeyFrameEveryMs = 500;
+// When the decoder cannot follow, pictures are skipped, but not for longer than this.
+constexpr int kShowEveryMs = 200;
+constexpr int kLogSlowEveryMs = 60'000;
 constexpr std::int64_t kMargin = 3'000'000; // ns, for the wake-up of the write thread
 constexpr int kMaxPixels = 4096 * 2304;
 
@@ -686,6 +689,9 @@ void VideoReturn::Impl::receiveFrom(VideoReturnSource& from, std::uint64_t numbe
     std::int64_t meanWorkNs = 0;
     std::int64_t windowMs = monoNowMs();
     int windowPictures = 0;
+    std::int64_t lastConvertedMs = 0;
+    std::int64_t lastSlowMs = -kLogSlowEveryMs;
+    std::uint64_t overflows = 0;
     VideoReturnStats const before = [this] {
         std::lock_guard const lock(mu);
         return stats;
@@ -777,7 +783,7 @@ void VideoReturn::Impl::receiveFrom(VideoReturnSource& from, std::uint64_t numbe
                 std::lock_guard const lock(mu);
                 ++stats.decoderErrors;
             }
-            else if (decoder.havePicture() && frames.ready() >= 2)
+            else if (decoder.havePicture() && frames.ready() >= 2 && monoNowMs() - lastConvertedMs < kShowEveryMs)
             {
                 // The computer is too slow or was held up: newer pictures wait, this one is not needed.
                 std::lock_guard const lock(mu);
@@ -785,6 +791,7 @@ void VideoReturn::Impl::receiveFrom(VideoReturnSource& from, std::uint64_t numbe
             }
             else if (decoder.havePicture())
             {
+                lastConvertedMs = monoNowMs();
                 auto picture = takeSpare();
                 if (decoder.convert(frame->rotation, picture->v210.data()))
                 {
@@ -823,8 +830,14 @@ void VideoReturn::Impl::receiveFrom(VideoReturnSource& from, std::uint64_t numbe
                 }
             }
         }
-        std::lock_guard const lock(mu);
         auto const& now = frames.stats();
+        if (now.overflows != overflows && nowMs - lastSlowMs >= kLogSlowEveryMs)
+        {
+            lastSlowMs = nowMs;
+            log::warn("feed_video_return_too_slow", {{"channel", std::to_string(channel)}, {"detail", "decoding does not keep up with the feed: pictures are dropped"}});
+        }
+        overflows = now.overflows;
+        std::lock_guard const lock(mu);
         stats.rtp.packets = before.rtp.packets + now.packets;
         stats.rtp.lost = before.rtp.lost + now.lost;
         stats.rtp.recovered = before.rtp.recovered + now.recovered;
@@ -832,6 +845,7 @@ void VideoReturn::Impl::receiveFrom(VideoReturnSource& from, std::uint64_t numbe
         stats.rtp.malformed = before.rtp.malformed + now.malformed;
         stats.rtp.frames = before.rtp.frames + now.frames;
         stats.rtp.dropped = before.rtp.dropped + now.dropped;
+        stats.rtp.overflows = before.rtp.overflows + now.overflows;
         if (nowMs - windowMs >= 2000)
         {
             stats.fps = windowPictures * 1000.0 / static_cast<double>(nowMs - windowMs);

@@ -10,6 +10,8 @@ namespace
 constexpr std::size_t kMaxWaiting = 2048;             // packets; a key frame of 2 MB has about 1700
 constexpr std::int64_t kSequenceJump = 3000;          // farther away: another numbering, not a loss
 constexpr std::size_t kMaxFrameBytes = 8 * 1024 * 1024;
+constexpr std::size_t kMaxReady = 30;                 // whole frames that wait for the decoder: 1 s at 30 fps
+constexpr std::size_t kMaxReadyBytes = 16 * 1024 * 1024;
 constexpr std::size_t kMaxParameterBytes = 4096;
 constexpr std::int64_t kRequestEveryMs = 30;
 constexpr int kMaxRequests = 4;
@@ -152,6 +154,7 @@ std::optional<EncodedFrame> VideoDepacketizer::pop()
     }
     auto frame = std::move(frames_.front());
     frames_.pop_front();
+    frameBytes_ -= frame.data.size();
     return frame;
 }
 
@@ -159,6 +162,7 @@ void VideoDepacketizer::requireKeyFrame()
 {
     stats_.dropped += frames_.size();
     frames_.clear();
+    frameBytes_ = 0;
     needKey_ = true;
 }
 
@@ -435,8 +439,14 @@ void VideoDepacketizer::finish()
     haveTs_ = true;
     frame_.timestamp = lastTs_;
     frame_.rotation = rotation_;
+    frameBytes_ += frame_.data.size();
     frames_.push_back(std::move(frame_));
     frame_ = {};
     ++stats_.frames;
+    if (frames_.size() > kMaxReady || frameBytes_ > kMaxReadyBytes)
+    {
+        ++stats_.overflows;
+        requireKeyFrame();
+    }
 }
 } // namespace ttb

@@ -129,6 +129,7 @@ picojson::object videoReturnValue(VideoReturnStats const& s)
     o["packets_retransmitted"] = number(s.retransmitted);
     o["packets_malformed"] = number(s.rtp.malformed);
     o["frames_dropped"] = number(s.rtp.dropped);
+    o["overflows"] = number(s.rtp.overflows);
     o["keyframe_requests"] = number(s.keyFrameRequests);
     o["decoder_errors"] = number(s.decoderErrors);
     picojson::object sync;
@@ -1076,6 +1077,8 @@ std::string Bridge::metricsText() const
         });
         family("keyframe_requests_total", "counter", "Key frames asked for (RTCP PLI).", [](VideoReturnStats const& s) { return Lines{{"", static_cast<double>(s.keyFrameRequests)}}; });
         family("decoder_errors_total", "counter", "Frames that the decoder refused.", [](VideoReturnStats const& s) { return Lines{{"", static_cast<double>(s.decoderErrors)}}; });
+        family("overflows_total", "counter", "Times that all waiting frames were dropped because the decoder is too slow.",
+            [](VideoReturnStats const& s) { return Lines{{"", static_cast<double>(s.rtp.overflows)}}; });
         family("delay_seconds", "gauge", "From the last packet of a picture to its MXL time (mean).", [](VideoReturnStats const& s) { return Lines{{"", s.delayMs / 1000}}; });
         family("audio_delay_seconds", "gauge", "How much later the feed's audio plays so that it fits the video.", [](VideoReturnStats const& s) { return Lines{{"", s.sync.audioDelayMs / 1000}}; });
         family("sync_error_seconds", "gauge", "Audio minus video of the feed on the MXL time line; above 0 the sound is late.", [](VideoReturnStats const& s) { return Lines{{"", s.sync.errorMs / 1000}}; });
