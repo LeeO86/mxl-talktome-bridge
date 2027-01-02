@@ -36,8 +36,11 @@ namespace
 {
 // Without a new picture for this long the output goes to black.
 constexpr int kHoldMs = 1500;
-// Pictures that wait for their grain. Enough for AvSync::kMaxDelayNs at 30 fps and some more.
-constexpr std::size_t kMaxQueue = 16;
+// Pictures that wait for their grain: as long as the lip sync may ask for, and 100 ms for the network, at up
+// to 60 fps. Each takes the memory of a grain, but only as many exist as wait at the same time (2 to 5 as a
+// rule). If that is not enough, every second one goes: half the rate for twice the time. Dropping the oldest
+// would push out every picture before its time, and none would be shown.
+constexpr std::size_t kMaxQueue = (AvSync::kMaxDelayNs + 100'000'000) * 60 / 1'000'000'000;
 constexpr int kKeyFrameEveryMs = 500;
 // When the decoder cannot follow, pictures are skipped, but not for longer than this.
 constexpr int kShowEveryMs = 200;
@@ -830,10 +833,19 @@ void VideoReturn::Impl::receiveFrom(VideoReturnSource& from, std::uint64_t numbe
                     meanWorkNs += (ready - arrived - meanWorkNs) / (meanWorkNs == 0 ? 1 : 16);
                     ++windowPictures;
                     // Pictures of the source before this one are not due any more.
-                    while (!queue.empty() && (queue.front()->source != number || queue.size() >= kMaxQueue))
+                    while (!queue.empty() && queue.front()->source != number)
                     {
                         giveBack(std::move(queue.front()));
                         queue.pop_front();
+                    }
+                    if (queue.size() >= kMaxQueue)
+                    {
+                        std::size_t kept = 0;
+                        for (std::size_t i = 0; i < queue.size(); i += 2)
+                        {
+                            queue[kept++] = std::move(queue[i]);
+                        }
+                        queue.resize(kept);
                     }
                     playoutNs = plays;
                     stats.late += picture->mediaNs + plays + half < ready ? 1 : 0;
