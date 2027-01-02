@@ -69,11 +69,16 @@ int applySettingsDocument(SettingsStore& store, std::string const& body, int cha
     }
     // parseSettings fills up the channels that are not in the body: those stay as they are.
     std::set<int> given;
+    std::set<int> givenFeed; // a client that does not know the key does not change it
     if (auto const list = json::field(root, "channels"); list && list->is<picojson::array>())
     {
         for (auto const& item : list->get<picojson::array>())
         {
             given.insert(json::fieldInt(item, "number", 0));
+            if (json::has(item, "video_return_feed_id"))
+            {
+                givenFeed.insert(json::fieldInt(item, "number", 0));
+            }
         }
     }
     bool const hasTally = json::has(root, "tally");
@@ -96,6 +101,7 @@ int applySettingsDocument(SettingsStore& store, std::string const& body, int cha
                         c.label = in.label;
                         c.audioChannels = in.audioChannels;
                         c.noInput = in.noInput;
+                        c.videoReturnFeedId = givenFeed.count(c.number) != 0 ? in.videoReturnFeedId : c.videoReturnFeedId;
                     }
                 }
             }

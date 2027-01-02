@@ -73,6 +73,28 @@ TEST_CASE("events, producers and consumers")
     CHECK(c.ssrc == 3000000000U);
 }
 
+TEST_CASE("feed video: producer kind, codec, retransmissions and orientation")
+{
+    std::string err;
+    auto const p = parseProducer(json::parse(R"({"peerId":"p","producerId":"v1","kind":"video","appData":{"type":"feed","id":3,"mediaKind":"video"},"speakerName":"Comm cam"})", &err));
+    CHECK(p.video);
+    CHECK(p.appType == "feed");
+    CHECK(p.appId == 3);
+    CHECK_FALSE(parseProducer(json::parse(R"({"producerId":"a1","kind":"audio"})", &err)).video);
+    auto const c = parseConsumer(json::parse(R"({"id":"c1","producerId":"v1","kind":"video","rtpParameters":{
+      "codecs":[{"mimeType":"video/VP8","payloadType":101,"clockRate":90000,"parameters":{},"rtcpFeedback":[{"type":"nack","parameter":""}]},
+                {"mimeType":"video/rtx","payloadType":102,"clockRate":90000,"parameters":{"apt":101}}],
+      "headerExtensions":[{"uri":"urn:ietf:params:rtp-hdrext:sdes:mid","id":1},{"uri":"urn:3gpp:video-orientation","id":8}],
+      "encodings":[{"ssrc":4000000001,"rtx":{"ssrc":4000000002}}]},"transport":{"ip":"203.0.113.5","port":40124}})", &err));
+    CHECK(err.empty());
+    CHECK(c.mimeType == "video/VP8");
+    CHECK(c.payloadType == 101);
+    CHECK(c.ssrc == 4000000001U);
+    CHECK(c.rtxPayloadType == 102);
+    CHECK(c.rtxSsrc == 4000000002U);
+    CHECK(c.orientationId == 8);
+}
+
 TEST_CASE("media address: IPv4 literal or DNS name")
 {
     CHECK(resolveIpv4("203.0.113.5") == "203.0.113.5");

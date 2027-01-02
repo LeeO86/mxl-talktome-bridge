@@ -39,6 +39,21 @@ jobs:
           path: image.tar.gz
           retention-days: 3
 
+  # The parsers of network data get random, cut and changed packets, in a build with ASan and UBSan. Neither MXL nor
+  # nmos-cpp is needed for it.
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake g++ ninja-build pkg-config libopus-dev libcurl4-openssl-dev
+      - name: Build with the sanitizers
+        run: cmake -S . -B build-sanitizers -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DTTB_SANITIZE=ON && cmake --build build-sanitizers --target unit-tests
+      - name: Unit tests, the random input 20 times as long
+        env:
+          TTB_FUZZ_ROUNDS: "20"
+        run: build-sanitizers/unit-tests
+
   lifecycle:
     needs: image
     runs-on: ubuntu-24.04
@@ -62,6 +77,8 @@ jobs:
         run: tests/integration/own_domain_overlap.sh mxl-talktome-bridge:ci
       - name: Source flows paused, deleted and replaced
         run: tests/integration/reopen.sh mxl-talktome-bridge:ci
+      - name: Feed video return, lip sync, faults and a thread that hangs
+        run: tests/integration/feed_video_sync.py mxl-talktome-bridge:ci
       - name: The look-up of flows does not delay the audio (16 channels, some room for a shared runner)
         run: tests/integration/tick.sh mxl-talktome-bridge:ci 16 20 8
 
@@ -100,3 +117,8 @@ jobs:
           NETEM: ${{ matrix.netem }}
           TTM_PUBLIC_IP: ${{ matrix.public_ip }}
         run: tests/integration/talktome.sh mxl-talktome-bridge:ci
+      # These versions do not give feed video to bridges: black is written, the status says why.
+      - name: Feed video return without server support
+        env:
+          TTM_IMAGE: ${{ matrix.image }}
+        run: tests/integration/feed_video_return.py mxl-talktome-bridge:ci old

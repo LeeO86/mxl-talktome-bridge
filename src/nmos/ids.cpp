@@ -37,6 +37,21 @@ std::string NmosIds::returnSender(int n) const
     return child(node, "ch/" + std::to_string(n) + "/return/sender");
 }
 
+std::string NmosIds::videoReturnSource(int n) const
+{
+    return child(node, "ch/" + std::to_string(n) + "/video-return/source");
+}
+
+std::string NmosIds::videoReturnFlow(int n, VideoFormat const& format) const
+{
+    return child(node, "ch/" + std::to_string(n) + "/video-return/flow/" + format.signature());
+}
+
+std::string NmosIds::videoReturnSender(int n) const
+{
+    return child(node, "ch/" + std::to_string(n) + "/video-return/sender");
+}
+
 NmosIds makeNmosIds(std::string const& seed)
 {
     NmosIds ids;

@@ -156,7 +156,7 @@ int main()
             }
             bridge.settingsChanged();
         },
-        [&store, &bridge](int channel, bool enable, std::string const& senderId, std::string const& client) {
+        [&store, &bridge](int channel, bool video, bool enable, std::string const& senderId, std::string const& client) {
             // BCP-007-03: false stops the writing of the flow, true starts it. Kept in bridge.json.
             bool changed = false;
             std::string saveError;
@@ -165,8 +165,9 @@ int main()
                 {
                     if (c.number == channel)
                     {
-                        changed = c.returnEnabled != enable;
-                        c.returnEnabled = enable;
+                        auto& enabled = video ? c.videoReturnEnabled : c.returnEnabled;
+                        changed = enabled != enable;
+                        enabled = enable;
                     }
                 }
             }, &saveError);
@@ -185,6 +186,10 @@ int main()
         if (!c.returnEnabled)
         {
             log::warn("sender_disabled", {{"sender", ids.returnSender(c.number)}, {"channel", std::to_string(c.number)}, {"reason", "switched off by NMOS before the restart"}});
+        }
+        if (!c.videoReturnEnabled && env.videoReturnChannels.count(c.number) != 0)
+        {
+            log::warn("sender_disabled", {{"sender", ids.videoReturnSender(c.number)}, {"channel", std::to_string(c.number)}, {"reason", "switched off by NMOS before the restart"}});
         }
     }
     try
@@ -269,14 +274,13 @@ int main()
     // A media thread that hangs does not keep the node in the registry: the DELETE waits for step 1 at
     // most 3 s. The own domain then stays, because that thread can still use it.
     tsl.stop();
-    std::promise<void> mediaOff;
-    auto const mediaDone = mediaOff.get_future();
+    std::promise<bool> mediaOff;
+    auto mediaDone = mediaOff.get_future();
     std::thread disconnect([&bridge, &mediaOff] {
-        bridge.stopMedia();
-        mediaOff.set_value();
+        mediaOff.set_value(bridge.stopMedia());
         bridge.stop();
     });
-    bool const released = mediaDone.wait_for(std::chrono::milliseconds(std::min(3000, env.shutdownTimeoutS * 500))) == std::future_status::ready;
+    bool const released = mediaDone.wait_for(std::chrono::milliseconds(std::min(3000, env.shutdownTimeoutS * 500))) == std::future_status::ready && mediaDone.get();
     if (!released)
     {
         log::error("media_stop_timeout");

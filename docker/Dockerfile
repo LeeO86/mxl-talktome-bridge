@@ -14,6 +14,11 @@ ARG MXL_REF=218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7
 ARG NMOS_CPP_REF=fe303849527394b03bdedc8f161f377fe458bb62
 ARG FFMPEG_REF=n7.1.5
 ARG NV_CODEC_HEADERS_REF=n12.2.72.0
+# Compile jobs; empty = one per CPU. Less needs less memory: --build-arg BUILD_JOBS=4.
+ARG BUILD_JOBS=
+# The CPU level MXL is compiled for; empty = MXL's own default, x86-64-v3 (needs AVX2). A test machine whose
+# CPU has no AVX2 (some virtual CPUs) needs --build-arg MXL_TARGET_ARCH=x86-64-v2, else exit code 132.
+ARG MXL_TARGET_ARCH=
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         build-essential cmake ninja-build git pkg-config curl zip unzip tar ca-certificates \
@@ -37,14 +42,14 @@ RUN git init /tmp/mxl \
 COPY docker/mxl-vcpkg.json /tmp/mxl-manifest/vcpkg.json
 RUN BASELINE="$(git -C /opt/vcpkg rev-parse HEAD)" \
     && sed -i "1a\\  \"builtin-baseline\": \"${BASELINE}\"," /tmp/mxl-manifest/vcpkg.json
-RUN cmake -S /tmp/mxl -B /tmp/mxl/build -G Ninja \
+RUN export VCPKG_MAX_CONCURRENCY="${BUILD_JOBS:-$(nproc)}" && cmake -S /tmp/mxl -B /tmp/mxl/build -G Ninja \
         -DCMAKE_TOOLCHAIN_FILE=/opt/vcpkg/scripts/buildsystems/vcpkg.cmake \
         -DVCPKG_MANIFEST_DIR=/tmp/mxl-manifest \
         -DCMAKE_BUILD_TYPE=Release \
         -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF -DBUILD_UTILS=OFF -DBUILD_DOCS=OFF \
-        -DMXL_ENABLE_FABRICS_OFI=OFF \
+        -DMXL_ENABLE_FABRICS_OFI=OFF ${MXL_TARGET_ARCH:+-DMXL_TARGET_ARCH=${MXL_TARGET_ARCH}} \
         -DCMAKE_INSTALL_PREFIX=/opt/mxl \
-    && cmake --build /tmp/mxl/build -j"$(nproc)" \
+    && cmake --build /tmp/mxl/build -j"${BUILD_JOBS:-$(nproc)}" \
     && cmake --install /tmp/mxl/build
 
 RUN git init /opt/nmos-cpp \
@@ -59,8 +64,9 @@ RUN f=/usr/include/websocketpp/transport/asio/endpoint.hpp \
     && sed -i '/^        m_acceptor->close();$/{N;s/^\(.*\)\n\(        m_state = READY;\)$/\2\n\1/}' "$f" \
     && grep -A1 '^        m_state = READY;$' "$f" | grep -q 'm_acceptor->close();'
 
-# FFmpeg for feed video (F5): LGPL only (no --enable-gpl, no libx264), just the two H.264 encoders
-# (NVENC, loaded from the NVIDIA driver at run time; OpenH264 on the CPU) and swscale.
+# FFmpeg for feed video (F5, F13): LGPL only (no --enable-gpl, no libx264), just the two H.264 encoders
+# (NVENC, loaded from the NVIDIA driver at run time; OpenH264 on the CPU), FFmpeg's own VP8 and H.264
+# decoders with their parsers, and swscale.
 RUN git clone --depth 1 --branch "${NV_CODEC_HEADERS_REF}" https://github.com/FFmpeg/nv-codec-headers.git /tmp/nvh \
     && make -C /tmp/nvh install PREFIX=/usr/local \
     && git clone --depth 1 --branch "${FFMPEG_REF}" https://github.com/FFmpeg/FFmpeg.git /tmp/ffmpeg \
@@ -68,9 +74,10 @@ RUN git clone --depth 1 --branch "${NV_CODEC_HEADERS_REF}" https://github.com/FF
     && ./configure --prefix=/opt/ffmpeg --enable-shared --disable-static --disable-programs --disable-doc \
         --disable-autodetect --disable-everything --disable-avformat --disable-avdevice --disable-avfilter \
         --disable-swresample --enable-swscale --enable-ffnvcodec --enable-nvenc --enable-libopenh264 \
-        --enable-encoder=h264_nvenc,libopenh264 \
-    && make -j"$(nproc)" && make install \
+        --enable-encoder=h264_nvenc,libopenh264 --enable-decoder=vp8,h264 --enable-parser=vp8,h264 \
+    && make -j"${BUILD_JOBS:-$(nproc)}" && make install \
     && grep -q 'FFMPEG_LICENSE "LGPL version 2.1 or later"' config.h \
+    && grep -q '^#define CONFIG_VP8_DECODER 1$' config_components.h && grep -q '^#define CONFIG_H264_DECODER 1$' config_components.h \
     && cp LICENSE.md COPYING.LGPLv2.1 /opt/ffmpeg/ \
     && rm -rf /tmp/ffmpeg /tmp/nvh
 
@@ -79,7 +86,7 @@ COPY --from=webui /web/dist /src/web/dist
 RUN PKG_CONFIG_PATH=/opt/ffmpeg/lib/pkgconfig cmake -S /src -B /src/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_PREFIX_PATH="/opt/mxl;/tmp/mxl/build/vcpkg_installed/x64-linux" \
         -DTTB_WITH_NMOS=ON -DNMOS_CPP_DIR=/opt/nmos-cpp/Development -DTTB_USE_PREBUILT_WEBUI=ON \
-    && cmake --build /src/build -j"$(nproc)" \
+    && cmake --build /src/build -j"${BUILD_JOBS:-$(nproc)}" \
     && /src/build/unit-tests
 COPY --from=webui /web/node_modules/vue/LICENSE /web/node_modules/vue/package.json /tmp/vue/
 RUN FFMPEG_REF="${FFMPEG_REF}" NV_CODEC_HEADERS_REF="${NV_CODEC_HEADERS_REF}" /src/docker/licenses.sh texts /licenses

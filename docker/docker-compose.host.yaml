@@ -23,6 +23,9 @@ services:
       TALKTOME_URL: https://<talktome host>
       TALKTOME_API_KEY_FILE: /run/secrets/talktome-api-key
       CHANNELS: "4"
+      # A TalkToMe camera as an MXL flow (feed video return): all, none, or channels like "1,3-4".
+      VIDEO_RETURN_CHANNELS: "none"
+      VIDEO_RETURN_FORMAT: "1080p50"
     volumes:
       - /Volumes/mxl:/Volumes/mxl
       - ./config:/config # owned by uid 1000

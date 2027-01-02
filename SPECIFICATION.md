@@ -16,6 +16,9 @@ open-source intercom (`thepoison606/talktome`, Apache-2.0):
 - **MXL → TalkToMe (audio, optionally video):** MXL audio (programme, IFB,
   mix-minus) is talked into TalkToMe; MXL video can be sent as a TalkToMe
   feed (programme return for remote contributors).
+- **TalkToMe → MXL (video, optional)** *(repo addition)*: the video of a
+  TalkToMe feed, for example the camera of a remote commentator ("comm
+  cam"), becomes an MXL video flow, in step with the feed's audio.
 
 Typical use: small remote productions where contributors and crew are on
 TalkToMe and the production runs on an MXL platform.
@@ -70,8 +73,22 @@ then on.
   then the server sends there.
 - Video: only from feed ports, H.264 Constrained Baseline (42e01f), up to
   1280×720, 30 fps, about 2.4 Mbit/s, payload type 102, its own transport.
-  A bridge **cannot receive video** (the server refuses video consumers for
-  bridges).
+  Up to 1.6.14 a bridge **cannot receive video** (the server refuses video
+  consumers for bridges).
+- Video for bridges *(repo addition)*: a newer server gives a user port the
+  video of its feeds when the session asks for it (`feedVideo: true` in the
+  request; the same field in the answer says that the server can). The
+  producer events and the list of active producers then have entries with
+  `kind: "video"`, with the feed id in `appData`; the feed's audio is another
+  producer with the same feed id. The consumer is made as for audio. Its codec
+  is the sender's (VP8 from most browsers, H.264 from others and from
+  bridges): mediasoup does not transcode. Lost packets are sent again on a
+  NACK with their own SSRC and payload type (RFC 4588); bandwidth probes with
+  other SSRCs and RTCP come to the same port. 403 on a consumer: the feed is
+  not assigned to the bridge user, or feed video is not allowed. The sender
+  reports of both streams carry the time of the capture as the server
+  estimates it. TalkToMe's web client sends at most 1280×720 at 15 fps and
+  1.2 Mbit/s.
 
 **Model:** users, conferences, feeds, productions; talk targets are users
 and conferences with per-target volume and mute; a talk producer reaches the
@@ -113,10 +130,10 @@ TalkToMe).
 | F10 | **Robustness:** re-announce with backoff (1–30 s) on 404/410; recreate a session on 404 or `session-kicked`; event-stream reconnect with polling fallback, de-duplication and a regular reconcile against the active producers; on 401/403 a fresh announce with the API key. MXL keeps running throughout. **Event mode** *(repo addition)*: `TALKTOME_EVENTS` = `auto` (default), `sse` or `poll`; `TALKTOME_POLL_MS` (default 250). `auto` starts with the event stream and switches the instance to polling until restart when the stream's first bytes do not arrive within 5 s (a buffering proxy) or the stream drops more than twice in 10 minutes (a cutting proxy: every drop closes the sessions, §3; drops of several ports within 5 s, as after a TalkToMe restart, count as one); the switch is logged (`events_mode_fallback` with the reason). Polling reads the events every `TALKTOME_POLL_MS`, sends the 10 s heartbeat and reconciles against the active producers every 30 s. Metrics `..._events_mode{mode}`, `..._sse_disconnects_total`, `..._session_recreated_total{reason}` |
 | F11 | **No input from MXL:** talk sends silence (or pauses the producer, configurable); feed video sends a slate or black at 1 fps |
 | F12 | **Tally from the platform:** the bridge is a tally consumer (TSL 5.0 over UDP and TCP, index-based, as the platform's other functions). Its configuration maps tally indices to TalkToMe user **login names** and holds one numeric TalkToMe production id for the instance. It sets TalkToMe's programme (PGM) and preview (PRV) user through TalkToMe's tally call (`POST /cut-camera` with `user`, `bus` pgm or prv, `productionId`; one call per bus; an empty user clears the bus), sending only on a change per bus and both buses again after every announce or reconnect (TalkToMe keeps tally in memory only). TalkToMe shows one PGM and one PRV user per production: when several mapped indices are on air, the first in the configured order wins; PRV skips a user who is already PGM. The bridge must be the only tally source for its TalkToMe production (the last writer wins). It sends its API key header although the call needs none today, and counts refused calls by reason (unknown user, user not in the production, unknown production). Tally state per mapping in the API, UI and metrics |
+| F13 | **Feed video return** *(repo addition)*, off by default, per channel (`VIDEO_RETURN_CHANNELS`): one more NMOS sender with its own MXL flow (`video/v210`, one fixed progressive format for all, `VIDEO_RETURN_FORMAT`, 720 or 1080 lines; another format is another flow id). It shows the video of a feed that the channel's user port gets: the first active one until it ends, or the feed id chosen in the settings. VP8 and H.264; scaled without distortion (black bars), BT.709 limited range. The flow is written on every grain of the TAI grid: black without video and 1.5 s after the last picture. A picture that is known to be incomplete is never shown: the last good one stays while packets (NACK) or a key frame (PLI) are asked for. The wait for lost packets is 100 ms in all, not per gap. When decoding is too slow, pictures are left out and the queue of frames has a limit; some pictures are still shown and the audio is not touched. `master_enable` works as for the return audio (F4); while it is false no video is taken from TalkToMe and nothing is delayed for it. The feed's audio in the channel's return is delayed to the video, or the video to the audio, by 400 ms at most (§5); other talkers are never delayed. Without server support the status, the web UI and the log say so and everything else works |
 
-Video in v1 goes from MXL to TalkToMe as feed video (F5). Not in v1: video
-from TalkToMe into MXL (the Bridge API lets bridges receive audio only);
-per-speaker MXL flows (one return per port instead); writing the port
+Video in v1 goes from MXL to TalkToMe as feed video (F5); the other direction
+(F13) came later. Not in v1: per-speaker MXL flows (one return per port instead); writing the port
 assignments from the platform configuration.
 
 ## 5 Timing, latency and sync
@@ -136,6 +153,15 @@ assignments from the platform configuration.
   directions, as good as a browser client or better.
 - **Video:** feed video carries the RTP time of its MXL grain; lip sync with
   the port's audio within one video frame.
+- **Feed video return (F13)** *(repo addition)*: a picture is shown on the
+  grain nearest to its capture time plus one playout delay for the stream. The
+  delay is what 98 % of the pictures of the last 10 s needed (network, decoding,
+  scaling); it goes up at once and down after 5 s. The RTCP sender reports of
+  the feed's video and audio give the capture times on one clock. The later of
+  both sets the common delay and the other waits, at most 400 ms. The audio
+  gets there at once in the first 3 s of a talker, later by dropping or
+  inserting samples as for the clock drift, so that nobody hears it. Target: the
+  sound within 40 ms of the picture.
 
 ## 6 Platform requirements
 
@@ -185,7 +211,8 @@ The final list is in the README.
 
 C++20 like the platform's other MXL functions: MXL SDK, nmos-cpp, libopus;
 an HTTP client and a small SSE parser; its own small RTP/RTCP code (Opus;
-H.264 FU-A packetiser); FFmpeg with NVENC (and a CPU fallback) for video.
+H.264 FU-A packetiser; VP8 and H.264 depacketiser); FFmpeg with NVENC (and a
+CPU fallback) for video, and its own VP8 and H.264 decoders for F13.
 Capacity target: 32 user ports per instance (one Opus encoder per port, one
 decoder per heard talker); one NVENC session per feed port.
 
@@ -194,7 +221,8 @@ decoder per heard talker); one NVENC session per feed port.
 Open source under a licence compatible with Apache-2.0 (this repo: MIT).
 Design taken from baresipui (BSD-3) is credited; code taken from it goes
 into `THIRD_PARTY_NOTICES` with its licence. Codecs: Opus (BSD); for H.264
-NVENC or OpenH264 rather than libx264 (GPL).
+NVENC or OpenH264 rather than libx264 (GPL); decoding with FFmpeg's own `vp8`
+and `h264` decoders (LGPL).
 
 ## 9 Acceptance tests
 
@@ -216,20 +244,32 @@ connects this bridge and a second bridge, and checks:
    TalkToMe; clearing it clears the bus; a user on PGM is not also shown on
    PRV; after a TalkToMe restart both buses are set again.
 8. The platform requirements in §6; start and stop leave nothing behind.
+9. Feed video return *(repo addition)*, against a TalkToMe that has it: a
+   browser (VP8) and a second bridge (H.264) as the camera; the picture's
+   geometry and colours in the MXL flow, lip sync with a white field and a tone
+   of the same moment, camera and bridge in any order, camera off and on, feed
+   unassigned, restarts, packet loss. Against the pinned versions: the reason is
+   shown and black is written.
 
 A newer TalkToMe release is tested by the same CI before the pinned version
 moves. The event mode the bridge settles on is in its log *(repo addition)*.
 
 ## 10 Decisions
 
-1. Video: MXL → TalkToMe as feed video is in v1 (F5); TalkToMe → MXL video
-   is not needed.
+1. Video: MXL → TalkToMe as feed video is in v1 (F5). TalkToMe → MXL video
+   was not needed for v1; it is there since the comm cam use case, switched on
+   per channel so that existing installations keep their NMOS resources, ids,
+   CPU load and shared memory (F13) *(repo addition)*.
 2. Port provisioning: TalkToMe's admin assigns the ports.
 3. Return: one mixed return per port; per-speaker flows later.
 4. The bridge's own talk REST call in addition to TalkToMe's trigger modes:
    yes.
 5. Tally from the platform to TalkToMe users: yes (F12).
 6. One instance per production.
+7. Feed video return *(repo addition)*: one fixed output format per instance,
+   not the format of the camera, because browsers change their size at any time
+   and an MXL flow must not. No frame rate conversion: pictures are repeated or
+   left out.
 
 ## 11 Platform contract details
 

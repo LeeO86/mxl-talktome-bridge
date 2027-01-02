@@ -21,6 +21,32 @@ std::int64_t nowMs()
 {
     return monoNowMs();
 }
+
+std::int64_t samplesToNs(std::int64_t samples)
+{
+    return samples * 62'500 / 3; // 48 kHz
+}
+
+// What comes out of an Opus decoder is this much later than the RTP time of its packet says: the look-ahead of
+// libopus (312 samples at 48 kHz, RFC 7845 4.2), which every browser and this bridge use to encode.
+constexpr std::int64_t kOpusDelay = 312;
+
+// Lip sync: tells the video side where this audio is on the MXL time line, and the jitter buffer where it
+// should be. `start`: the sample index of the block that is played next.
+void syncAudio(AvSync& sync, ConsumerMedia& consumer, std::int64_t start)
+{
+    auto& jitter = consumer.jitter;
+    if (!jitter.stats().active)
+    {
+        return;
+    }
+    auto const plays = samplesToNs(start - jitter.playPosition() + kOpusDelay);
+    auto const need = plays - samplesToNs(std::llround(std::max(0.0, jitter.extraDepth())));
+    if (auto const wanted = sync.audio(static_cast<std::int64_t>(taiNowNs()), need, plays, consumer.clock.offset()))
+    {
+        jitter.syncTo(start + kOpusDelay - (*wanted * 3 + 31'250) / 62'500);
+    }
+}
 } // namespace
 
 struct MediaEngine::Channel
@@ -84,6 +110,13 @@ void MediaPort::setConsumerGain(std::string const& producerId, float gain)
 {
     std::lock_guard const lock(mu_);
     gains_[producerId] = gain;
+}
+
+void MediaPort::setSync(std::shared_ptr<AvSync> sync, std::string const& producerId)
+{
+    std::lock_guard const lock(mu_);
+    sync_ = std::move(sync);
+    syncProducer_ = producerId;
 }
 
 std::vector<ConsumerSnapshot> MediaPort::consumers() const
@@ -501,9 +534,13 @@ void MediaEngine::tick(std::uint64_t endIndex)
     for (auto const& port : ports)
     {
         PortControl control;
+        std::shared_ptr<AvSync> sync;
+        std::string syncProducer;
         {
             std::lock_guard const lock(port->mu_);
             control = port->control_;
+            sync = port->sync_;
+            syncProducer = port->syncProducer_;
             if (port->removeAll_)
             {
                 port->live_.clear();
@@ -617,6 +654,13 @@ void MediaEngine::tick(std::uint64_t endIndex)
                     consumer->jitter.push(header->sequence, header->timestamp, payload, size, arrival);
                     port->stats.rtpReceived.fetch_add(1);
                 }
+                else if (!header && consumer->ssrc != 0 && consumer->jitter.stats().packets > 0)
+                {
+                    if (auto const report = parseSenderReport(packet, static_cast<std::size_t>(n), consumer->ssrc))
+                    {
+                        consumer->clock.add(report->ntpNs, samplesToNs(consumer->jitter.position(report->rtp)));
+                    }
+                }
             }
             if (ms - consumer->lastKeepaliveMs >= 1000)
             {
@@ -631,6 +675,10 @@ void MediaEngine::tick(std::uint64_t endIndex)
                 std::vector<float> discard(kBlock * 2, 0.0F);
                 consumer->jitter.pull(kBlock, 0.0F, discard.data());
                 continue;
+            }
+            if (sync && consumer->producerId == syncProducer)
+            {
+                syncAudio(*sync, *consumer, static_cast<std::int64_t>(endIndex) - kBlock);
             }
             consumer->jitter.pull(kBlock, consumer->gain, mix.data());
         }

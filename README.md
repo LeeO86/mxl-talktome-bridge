@@ -7,6 +7,8 @@ open-source intercom.
   becomes an MXL audio flow: the port's **return**.
 - **MXL → TalkToMe:** an MXL audio flow (programme, IFB, mix-minus) is talked into TalkToMe; an MXL
   video flow can be sent as TalkToMe **feed video** (1280×720, 25 fps, H.264).
+- **TalkToMe → MXL, video (optional):** the video of a TalkToMe feed, for example the camera of a remote
+  commentator, becomes an MXL video flow, in step with its sound: the [feed video return](#feed-video-return).
 - **Tally:** TSL 5.0 from the platform sets TalkToMe's programme (PGM) and preview (PRV) user.
 
 To TalkToMe the bridge looks like its other bridges: it uses TalkToMe's Bridge API (REST and
@@ -20,8 +22,11 @@ server-sent events) and plain RTP with Opus, not WebRTC. `SPECIFICATION.md` is t
  │ audio flow (IFB, PGM)├──receiver──► channel n "in"  ─► Opus/RTP ─┼──────────────► │          │
  │ video flow (v210)    ├──receiver──► channel n video ─► H.264/RTP ┼──────────────► │ mediasoup│
  │ return flow (stereo) ◄──sender────┤ channel n "out" ◄─ mix ◄─────┼─ RTP per talker│   SFU    │
+ │ return flow (v210) * ◄──sender────┤ channel n "out" ◄─ VP8/H.264 ┼─ RTP of a feed │          │
  └──────────────────────┘            └──────────────────────────────┘                └──────────┘
 ```
+
+\* only with `VIDEO_RETURN_CHANNELS`.
 
 - **Virtual channels.** The bridge has `CHANNELS` channels (default 4). Each channel is announced
   to TalkToMe as an input device `mxl:<n>:in`, an output device `mxl:<n>:out` and a video source.
@@ -91,7 +96,7 @@ the mix-minus option and the tally mapping can also be changed in the web UI or 
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | empty | Proxy for the REST and event traffic (RTP never uses it) |
 | `TALKTOME_EVENTS` | `auto` | `auto`, `sse` or `poll`: how session events are read (see below) |
 | `TALKTOME_POLL_MS` | `250` | Poll interval in poll mode (50–5000) |
-| `RTP_PORT_MIN`, `RTP_PORT_MAX` | `41000`, `41999` | Local UDP ports for receiving, one per heard talker |
+| `RTP_PORT_MIN`, `RTP_PORT_MAX` | `41000`, `41999` | Local UDP ports for receiving, one per heard talker and one per feed video return |
 | `BRIDGE_NAME` | `NMOS_LABEL`, else `mxl-talktome-bridge` | Name shown in TalkToMe |
 | `CHANNELS` | `4` | Number of virtual channels (1–64) |
 | `OPUS_FRAME_MS` | `20` | Opus frame length of the talk path (`10` or `20`) |
@@ -99,6 +104,8 @@ the mix-minus option and the tally mapping can also be changed in the web UI or 
 | `TALK_READ_OFFSET_MS` | `30` | How far behind TAI now the talk path reads its MXL input |
 | `VIDEO_ENCODER` | `auto` | `auto` (NVENC, else OpenH264), `nvenc`, `cpu` (OpenH264) |
 | `VIDEO_BITRATE_KBPS` | `2400` | Feed video bit rate |
+| `VIDEO_RETURN_CHANNELS` | `none` | The channels with a [feed video return](#feed-video-return): `all`, `none`, or numbers and ranges like `1,3-4` |
+| `VIDEO_RETURN_FORMAT` | `1080p50` | Format of all feed video return flows: `720p` or `1080p` and a rate of `23.98`, `24`, `25`, `29.97`, `30`, `50`, `59.94`, `60`. Another format gives other flow ids |
 
 Yes/no settings take `true`/`false`, `1`/`0`, `yes`/`no` and `on`/`off` in any case; another value ends
 the start with 78. Where a setting has two names, both set to different values also end it with 78.
@@ -155,16 +162,16 @@ that hangs is waited for at most 3 s before the node is deregistered; the own do
 
 | Method and path | Meaning |
 | --- | --- |
-| `GET /livez` | 200 while the process and its media threads run. 503 with the name of the thread when the audio thread or a feed video thread has not moved for 10 s (also in the log: `media_thread_stalled`): only a restart helps then. A missing TalkToMe, registry or input never causes it |
+| `GET /livez` | 200 while the process and its media threads run. 503 with the name of the thread when the audio thread or a thread of the feed video or the feed video return has not moved for 10 s (also in the log: `media_thread_stalled`): only a restart helps then. A missing TalkToMe, registry or input never causes it |
 | `GET /readyz` | 200 when the MXL return flows exist and the node was registered once since the start (with a registry); before that 503 with `reason`. It does not wait for TalkToMe or for inputs, and a registry lost later keeps the 200. The body always shows `announced`, `talktome_reachable`, `ports_ready`, `nmos_registered`, `mxl` and `timing_trusted` |
 | `GET /metrics` | Prometheus metrics |
 | `GET /` | Web UI |
 | `GET /api/v1/info` | Version and tested TalkToMe versions |
-| `GET /api/v1/status` | Bridge, ports (session, talk state, levels, who it hears with `via` and `gain`, jitter buffers, feed video), channels (`return_enabled`: the return sender is on; `return_blocks`: 10 ms blocks written), tally |
+| `GET /api/v1/status` | Bridge, ports (session, talk state, levels, who it hears with `via` and `gain`, jitter buffers, feed video), channels (`return_enabled`: the return sender is on; `return_blocks`: 10 ms blocks written; `video_return`: see [Feed video return](#feed-video-return)), tally |
 | `GET /api/v1/nmos` | NMOS node, device, domain and resource ids |
 | `POST /api/v1/ports/{n}/talk` | Body `{"action":"on"\|"off"\|"latch"}`. `{n}` is a port id (`user-12`) or the channel number of the port's input. 404 unknown port, 409 feed port |
 | `GET /api/v1/settings` | The settings (`bridge.json` without secrets) |
-| `PUT /api/v1/settings` | Changes labels, `audio_channels`, `no_input`, `exclude_own_ports` and `tally` (keys left out stay as they are). Only the channels in the request change. 400 for a label that another channel has or that is longer than 256 bytes, 500 when it cannot be saved; nothing changes then |
+| `PUT /api/v1/settings` | Changes labels, `audio_channels`, `no_input`, `video_return_feed_id`, `exclude_own_ports` and `tally` (keys left out stay as they are). Only the channels in the request change. 400 for a label that another channel has or that is longer than 256 bytes, 500 when it cannot be saved; nothing changes then |
 | `GET /api/v1/config/export` | One JSON document with the settings, `secrets_included: false` |
 | `POST /api/v1/config/import` | Restores an export (settings only; IS-05 state and secrets are not taken from it). Keys left out stay as they are. It is not refused while ports talk and takes effect at once |
 | `PUT /api/v1/talktome/api-key` | Body `{"api_key":"…"}`: sets the key when it does not come from the environment (write-only) |
@@ -178,7 +185,7 @@ device advertises one `urn:x-nmos:control:sr-ctrl/v1.2` control.
 
 ### NMOS senders
 
-IS-05 `master_enable` on a return sender does what BCP-007-03 says:
+IS-05 `master_enable` on a return sender, of the audio or of the feed video, does what BCP-007-03 says:
 
 - `false`: the bridge stops writing this return flow and releases it, so the flow goes from the disk and
   its readers lose it. The TalkToMe port, the other channels and the receivers go on. The source, flow
@@ -187,7 +194,7 @@ IS-05 `master_enable` on a return sender does what BCP-007-03 says:
 
 IS-05, the IS-04 `subscription.active`, the disk and `/readyz` (a sender that is off is not missing)
 agree; whether there is a signal does not matter. The state is kept in `bridge.json`
-(`return_enabled`) over a restart; a version before it ignores the key and writes all returns,
+(`return_enabled`, `video_return_enabled`) over a restart; a version before it ignores the key and writes all returns,
 and with the next update the sender is off again. When the file cannot be written (log
 `connection_not_saved`) the change holds only until the restart. Only an IS-05 activation changes it, not the settings API and not an import. The log has
 `sender_disabled` and `sender_enabled` with the sender, the channel and the address of the client; the
@@ -211,7 +218,8 @@ browser's light or dark theme.
   and return levels, trigger and targets, who addresses it, and the talkers it hears (via which
   conference or user, volume, jitter buffer, loss, concealment); feed ports with their video.
 - **Channels**: per channel the label, the input channels that feed TalkToMe and what happens
-  without input (edited here, applied with Apply), the IS-05 connections and the return flow.
+  without input (edited here, applied with Apply), the IS-05 connections and the return flow. Below, the
+  feed video returns: which feed (a choice), state, picture, delay, lip sync and losses.
 - **Tally**: what TalkToMe shows on PGM and PRV, refused calls, and the mappings (priority order,
   TSL index, TalkToMe user) and the production. With the companion API key the production and the
   users are drop-downs filled from TalkToMe (only the members of the chosen production); without it
@@ -230,12 +238,14 @@ browser's light or dark theme.
   "exclude_own_ports": false,
   "channels": [{ "number": 1, "label": "IFB 1", "audio_channels": [1, 2], "no_input": "silence",
                  "audio_domain_id": "…", "audio_flow_id": "…", "audio_sender_id": "…",
-                 "video_domain_id": "", "video_flow_id": "", "video_sender_id": "", "return_enabled": true }],
+                 "video_domain_id": "", "video_flow_id": "", "video_sender_id": "", "return_enabled": true,
+                 "video_return_enabled": true, "video_return_feed_id": 0 }],
   "tally": { "production_id": 0, "mappings": [{ "index": 0, "user": "cam1" }] }
 }
 ```
 
 - `audio_channels`: one (mono, sent on both sides) or two channel indices of the receiver's flow.
+- `video_return_feed_id`: the TalkToMe feed whose video the channel takes; 0 is the first one that comes.
 - `exclude_own_ports`: a port's return leaves out the other ports of this bridge.
 - `tally`: TSL index (0-based) → TalkToMe user login name, in priority order; `production_id` 0 is
   TalkToMe's primary production. The bridge sets TalkToMe's PGM user to the first mapping on
@@ -273,7 +283,17 @@ All names start with `mxl_talktome_bridge_`.
 | `feed_video_frames_total` | `port`, `kind` | Feed video frames: `picture` and `slate` |
 | `feed_video_missed_grains_total` | `port` | Grains of the feed's MXL video not there in time or marked invalid |
 | `mxl_late_total` | `channel`, `direction` | MXL blocks of 10 ms (480 samples) not read (`in`) or not written (`out`) in time. `in` counts the missing audio of a talk input whose flow is open |
-| `sender_enabled` | `channel`, `sender` | 0 when IS-05 switched the sender (`return`) off, else 1 |
+| `sender_enabled` | `channel`, `sender` | 0 when IS-05 switched the sender (`return`, `video_return`) off, else 1 |
+| `video_return_up` | `channel` | 1 while the pictures of a feed are written |
+| `video_return_grains_total` | `channel`, `kind` | Grains of the feed video return: `picture`, `black`, `missed` (not written in time) |
+| `video_return_pictures_total` | `channel`, `kind` | Pictures from TalkToMe: `converted`, `late` for their grain, `skipped` (the CPU is too slow), `dropped` (incomplete, or waiting for a key frame) |
+| `video_return_packets_total` | `channel`, `kind` | RTP packets: `received`, `lost`, `malformed`, `retransmitted` (came again on request) |
+| `video_return_keyframe_requests_total` | `channel` | Key frames asked for |
+| `video_return_decoder_errors_total` | `channel` | Frames that the decoder refused |
+| `video_return_overflows_total` | `channel` | Times that all waiting frames were dropped because the CPU is too slow |
+| `video_return_delay_seconds` | `channel` | From the last packet of a picture to its MXL time (mean) |
+| `video_return_audio_delay_seconds` | `channel` | How much later the feed's sound plays so that it fits the picture |
+| `video_return_sync_error_seconds` | `channel` | Sound minus picture on the MXL time line; above 0 the sound is late |
 | `tally_refused_total` | `reason` | Refused tally calls (`unknown_user`, `not_in_production`, `unknown_production`, `unreachable`, `http_<status>`) |
 | `tally_on_air` | `index`, `user`, `bus` | 1 for the mapping TalkToMe shows on `pgm` or `prv` |
 | `process_cpu_seconds_total` | | CPU time of the process |
@@ -295,8 +315,56 @@ NVENC when the container has an NVIDIA GPU (`runtimeClassName: nvidia`, `nvidia.
 OpenH264 on the CPU. Without input, or when no new
 picture came for 1 s, the feed sends a black slate at 1 fps. A new video source or
 a change of "Allow Feed-Video" applies at once: the bridge stops the video and starts it again. TalkToMe shows feed
-video only to users and guests that have the feed assigned; a bridge cannot receive video, so
-there is no video from TalkToMe into MXL.
+video only to users and guests that have the feed assigned.
+
+## Feed video return
+
+The other direction: the video of a TalkToMe feed as an MXL flow, for example the camera of a remote
+commentator who works with TalkToMe in a browser. It needs a TalkToMe that gives feed video to bridges. No
+release does yet (the last one is 1.6.14); to try it, build TalkToMe from the branch
+[`commentary`](https://github.com/thepoison606/talktome/tree/commentary), which has the server part. With an older one the status and the log say so, the flow is black and everything
+else works.
+
+1. Set `VIDEO_RETURN_CHANNELS` (for example `1`) and `VIDEO_RETURN_FORMAT`. Each of these channels gets one
+   more NMOS sender `L TalkToMe feed video return` with its own `video/v210` flow.
+2. In TalkToMe assign a user to the channel's output (as for the return audio), and give this user the
+   feed as a target. "Allow Feed-Video" of the feed must be on.
+3. Several feeds: the first one with video stays until it ends. To fix one, choose it in the web UI
+   (Channels) or set `video_return_feed_id`. When several user ports play into one channel, the one whose
+   session came first gives the picture.
+
+- **Picture.** VP8 and H.264, decoded on the CPU. It is scaled into the format of the flow without distortion
+  (black bars) and turned upright when a phone sends it on its side. Colours come out as BT.709 limited range;
+  VP8 counts as BT.601, H.264 as its stream says (without that, BT.709 from 720 lines on, else BT.601).
+  The size may change at any time. TalkToMe's web client sends 1280×720 at 15 fps at most.
+- **Always there.** Every grain is written: black without a feed and 1.5 s after the last picture. The frame rate
+  is matched by repeating or leaving out pictures.
+- **Losses.** The bridge asks for a lost packet again (RTCP NACK) and waits 100 ms for it, also with many gaps at the
+  same time. Then it asks for a key frame (PLI, at most two per second) and keeps the last good picture until then.
+  A picture that is known to be incomplete is never shown.
+- **Too slow.** When the CPU cannot decode the feed, pictures are left out, at least five per second are still shown, and
+  above 30 waiting frames (or 16 MB) the bridge starts again at a key frame: `overflows`, log `feed_video_return_too_slow`.
+- **Switched off.** While IS-05 has the sender off, the bridge takes no video from TalkToMe, decodes nothing and does not
+  delay the sound. Switched on again, the flow is there at once, black at first; the picture follows within a second.
+- **Lip sync.** The feed's sound is in the channel's return audio. The bridge compares both by the RTCP sender
+  reports and delays the earlier one, normally the sound, by 400 ms at most. Other talkers are not delayed.
+  `sync.limited` shows that 400 ms are not enough. When the camera starts while the sound already runs, the sound
+  moves in quiet passages or by 1 % of speed, so 100 ms can take 10 s.
+- **Delay.** As short as the network allows: what 98 % of the last 10 s of pictures needed.
+
+`video_return` of a channel in `/api/v1/status`:
+
+| Field | Meaning |
+| --- | --- |
+| `state` | `off` (IS-05 switched the sender off), `no_port` (no user port plays into the channel), `unsupported` (TalkToMe is too old), `waiting` (no feed with video), `refused` (403: not assigned or not allowed), `error`, `connecting` (no picture yet), `running`, `no_picture` (they stopped); `reason` explains it |
+| `enabled`, `flow_id`, `format` | The NMOS sender and its flow |
+| `feed_id`, `feed`, `feeds`, `wanted_feed_id` | The feed that is taken, all feeds with video, and the choice of the settings (0 = none) |
+| `codec`, `source`, `rotation`, `fps`, `local_port` | What comes in |
+| `delay_ms`, `decode_ms` | From the last packet of a picture to its MXL time; decoding, scaling and colours of one picture (means) |
+| `sync` | `active`, `limited`, `audio_delay_ms`, `video_delay_ms` (what one waits for the other), `error_ms` (sound minus picture; above 0 the sound is late) |
+| `pictures`, `pictures_late`, `pictures_skipped`, `frames_dropped`, `overflows`, `grains_picture`, `grains_black`, `grains_missed`, `packets`, `packets_lost`, `packets_recovered`, `packets_retransmitted`, `packets_malformed`, `keyframe_requests`, `decoder_errors` | Counters since the start |
+
+A consumer in the status of the port has `sync_delay_ms`: how much later than necessary this talker plays.
 
 ## Platform
 
@@ -314,6 +382,8 @@ TLS-intercepting proxy, `TALKTOME_CA_FILE`. For tally set `TSL_ENABLE=true` and 
 `SHUTDOWN_TIMEOUT_S`. The process runs as uid 1000 and needs no extra capabilities or `hostIPC`. For
 feed video on NVENC add `runtimeClassName: nvidia` and `nvidia.com/gpu: 1`; without a GPU it encodes
 with OpenH264 on the CPU. One instance per production.
+
+A feed video return needs CPU and shared memory, see [Resources](#resources).
 
 On the TalkToMe side: one TalkToMe user per user port, used only by the bridge (a new session of a
 user ends its other logins), with its talk targets; feed video needs a feed with feed video allowed.
@@ -375,22 +445,29 @@ tests/integration/talktome.sh mxl-talktome-bridge:dev              # §9 tests 1
 tests/integration/own_domain_overlap.sh mxl-talktome-bridge:dev    # two instances with the same settings
 tests/integration/reopen.sh mxl-talktome-bridge:dev                # source flows paused, deleted, replaced
 tests/integration/tick.sh mxl-talktome-bridge:dev 16               # the 10 ms audio tick while flows are looked up
+tests/integration/feed_video_sync.py mxl-talktome-bridge:dev         # §9 test 9: lip sync, faults and turned pictures with a stand-in for TalkToMe
+TTM_IMAGE=<TalkToMe> tests/integration/feed_video_return.py mxl-talktome-bridge:dev  # §9 test 9 with a browser as the camera; "old" for a TalkToMe without it
 TTM_PUBLIC_IP=ttb-it-talktome tests/integration/talktome.sh mxl-talktome-bridge:dev  # same, TalkToMe announces a DNS name
 ```
 
 The image builds the web UI (Vue 3, Vite, `web/`) in a Node stage, MXL, nmos-cpp and a small LGPL
-FFmpeg (NVENC and OpenH264 encoders only). For UI work: `cd web && npm ci && npm run dev` with a
+FFmpeg (NVENC and OpenH264 encoders, VP8 and H.264 decoders). `--build-arg BUILD_JOBS=4` compiles with fewer
+jobs and less memory. MXL needs a CPU with AVX2 (x86-64-v3); on another one the process ends with 132, and
+`--build-arg MXL_TARGET_ARCH=x86-64-v2` builds an image for it. For UI work: `cd web && npm ci && npm run dev` with a
 bridge on `WEB_PORT` (the dev server serves the page; point it at the API with a proxy). The
 integration tests start TalkToMe's own image (pinned by digest), seed users, a conference and a
 feed through TalkToMe's admin API, and use `ttb-flow-tool` (in the image) to write tone bursts and
 v210 into MXL and measure the return. CI runs them against TalkToMe 1.6.8, 1.6.9 and 1.6.10.
 
-Lab results (TalkToMe 1.6.9, one host):
+Lab results (TalkToMe 1.6.9, for the feed video return a build with the server side of it; one host):
 
 | Check | Result |
 | --- | --- |
 | Tone into channel 1 → TalkToMe conference → channel 2 return | 20 of 20 bursts, median 55–64 ms, no gap in the return |
 | Return while TalkToMe restarts | written without a gap (silence) |
+| Feed video return, 1080p50, from Chromium 131 (VP8, 15 fps) | 40 ms from the canvas to the MXL time of the grain, sound and picture 1 to 9 ms apart (medians of several runs). In the first 15 s the delay is up to 200 ms, because the jitter buffer of the sound starts deep |
+| Feed video return, 1080p50, MXL → bridge (H.264, 25 fps) → TalkToMe → bridge → MXL | 60 ms (80 ms at 720p25), sound and picture 7 ms apart |
+| The same with 2 % and 10 % packet loss | no picture lost at 2 %; at 10 % about three quarters arrive: the last one stays in between, once it went to black for half a second |
 | Feed video, 1080p50 in | 25 fps; `h264_nvenc` on an NVIDIA A16, `libopenh264` without GPU; TalkToMe receives the video RTP |
 
 ## Resources
@@ -400,9 +477,18 @@ stereo, with `MXL_HISTORY_DURATION` of history (200 ms). With 4 channels the own
 of shared memory. A return flow never changes its format, so no setting changes a flow id except
 `NMOS_SEED`.
 
+Each channel of `VIDEO_RETURN_CHANNELS` adds a `video/v210` flow: 5.5 MB per grain at 1080 lines, 2.5 MB at 720 lines. With
+200 ms of history that makes 55 MB of shared memory at 1080p50 (10 grains) and 13 MB at 720p25 (5 grains).
+`VIDEO_RETURN_FORMAT` is a part of its id.
+
+The pictures that wait for their time are in the normal memory of the process, each as big as a grain: 2 to 5 as a rule,
+and at most 30 when the lip sync makes the picture wait 400 ms at 60 pictures per second. That is up to 166 MB at 1080 lines
+and 75 MB at 720 lines per channel. They are only allocated when they are needed.
+
 Labels, for a channel with the label `L` (changing the label changes them, planned connections use
 them): sender `L TalkToMe return`, receivers `L to TalkToMe (audio)` and
-`L to TalkToMe (feed video)`; group hints `L:Return`, `L:Talk`, `L:Feed video`. Give every channel its
+`L to TalkToMe (feed video)`, with a feed video return the sender `L TalkToMe feed video return`; group hints
+`L:Return`, `L:Talk`, `L:Feed video`, `L:Feed video return`. Give every channel its
 own label, otherwise these are not unique: the settings API refuses a name that another channel has (an empty
 label counts as `Channel N`). A `bridge.json` or an import that has a name twice is taken over, with the
 warning `channel_name_duplicate` in the log and a mark in the web UI.
@@ -415,6 +501,19 @@ the test ran in the same container, so the bridge itself needs less:
 | No TalkToMe, 4 channels | 2 % | 11 MB |
 | 2 user ports with sessions, no video | 3–8 % | 13 MB |
 | 1 user port and 1 feed, 1080p50 in, OpenH264 | 27–71 % | 30–150 MB |
+
+A feed video return, measured from `/metrics` on 8 virtual CPUs without AVX2 (so a normal server needs less);
+the memory includes the shared memory of the flow:
+
+| Load, one channel | CPU | Memory | Shared memory |
+| --- | --- | --- | --- |
+| no feed video return | 1 % | 35 MB | 1 MB |
+| 1080p50, black | 3 % | 96 MB | 55 MB |
+| 1080p50 from a browser (VP8, 1280×720, 15 fps) | 16 % | 135 MB | 55 MB |
+| 1080p50 from a bridge (H.264, 1280×720, 25 fps) | 21 % | 147 MB | 55 MB |
+| 720p25, black | 2 % | 50 MB | 13 MB |
+| 720p25 from a browser (VP8, 1280×720, 15 fps) | 8 % | 72 MB | 13 MB |
+| 720p25 from a bridge (H.264, 1280×720, 25 fps) | 12 % | 78 MB | 13 MB |
 
 A GPU is optional (`VIDEO_ENCODER`). Its memory need is not measured.
 

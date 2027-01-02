@@ -13,11 +13,21 @@
 //     Reads the flow in 10 ms blocks for <seconds> and prints one JSON line: the seconds in which a
 //     burst arrived, the median and max delay of its onset after the second boundary, the
 //     longest gap in the flow, and the RMS level outside the bursts.
+//   ttb-flow-tool write-av <domain dir> <video flow id> <seconds> <audio flow id> [WxH] [fps] [busy]
+//     Writes the test picture (colour bars, a white disc, a white field at the lower left) and a tone.
+//     During the first 200 ms of every TAI second the field in the middle below is white and the tone is on.
+//     "busy" fills the black part with a moving texture: work for the encoder and the decoder.
+//   ttb-flow-tool measure-av <domain dir> <video flow id> <seconds> <audio flow id>
+//     Prints one JSON line: grains read, missing, black and different from the one before; how long after
+//     the second the white field and the tone begin; and the audio minus the video of each pair.
+//   ttb-flow-tool snapshot <domain dir> <video flow id> 0
+//     The newest grain as a picture on stdout (PPM, R'G'B' 8 bit full range, by BT.709).
 //   ttb-flow-tool lag <domain dir> <flow id> <seconds>
 //     Looks every 0.5 ms how far the flow's head is behind now and prints one JSON line. A writer of
 //     10 ms blocks gives up to 10 ms and a little; late_blocks counts how often it passed 20 ms.
 #include "mxl/domain.hpp"
 #include "util/net.hpp"
+#include "video/picture.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -210,6 +220,270 @@ int measure(std::string const& dir, std::string const& flow, int seconds, double
     return 0;
 }
 
+// The test picture as R'G'B', by the place in it (0..1). tests/integration/browser_sender.cjs draws the same.
+struct Rgb
+{
+    double r;
+    double g;
+    double b;
+};
+Rgb patternAt(double x, double y, double aspect, bool flash)
+{
+    if (y < 0.5)
+    {
+        static Rgb const bars[8] = {{1, 1, 1}, {1, 1, 0}, {0, 1, 1}, {0, 1, 0}, {1, 0, 1}, {1, 0, 0}, {0, 0, 1}, {0.5, 0.5, 0.5}};
+        return bars[std::min(7, static_cast<int>(x * 8))];
+    }
+    double const dx = (x - 0.8) * aspect;
+    double const dy = y - 0.75;
+    bool const disc = dx * dx + dy * dy < 0.15 * 0.15;
+    bool const corner = x < 0.1 && y > 0.9;
+    bool const middle = flash && x > 0.4 && x < 0.6 && y > 0.6 && y < 0.9;
+    return disc || corner || middle ? Rgb{1, 1, 1} : Rgb{0, 0, 0};
+}
+
+std::vector<std::uint8_t> patternGrain(int width, int height, bool flash, int texture = 0)
+{
+    std::vector<std::uint16_t> y(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+    std::vector<std::uint16_t> cb(y.size() / 2);
+    std::vector<std::uint16_t> cr(y.size() / 2);
+    for (std::size_t i = 0; i < y.size(); ++i)
+    {
+        double const px = (static_cast<double>(i % static_cast<std::size_t>(width)) + 0.5) / width;
+        double const py = (static_cast<double>(i / static_cast<std::size_t>(width)) + 0.5) / height;
+        auto c = patternAt(px, py, static_cast<double>(width) / height, flash);
+        if (texture > 0 && py > 0.5 && c.g == 0)
+        {
+            double const v = 0.5 + 0.25 * std::sin(px * 150 + texture) + 0.25 * std::sin(py * 170 + px * 60 - 2.0 * texture);
+            c = {v, 1 - v, 0.5};
+        }
+        double const luma = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+        y[i] = static_cast<std::uint16_t>(std::lround(64 + 876 * luma));
+        if (i % 2 == 0)
+        {
+            cb[i / 2] = static_cast<std::uint16_t>(std::lround(512 + 896 * (c.b - luma) / 1.8556));
+            cr[i / 2] = static_cast<std::uint16_t>(std::lround(512 + 896 * (c.r - luma) / 1.5748));
+        }
+    }
+    std::vector<std::uint8_t> out(v210Stride(width) * static_cast<std::size_t>(height));
+    auto const w = static_cast<std::size_t>(width);
+    writeV210({y.data(), cb.data(), cr.data(), w, w / 2}, {0, 0, width, height}, ColourTransform(YuvMatrix::Bt709, false), width, height, out.data());
+    return out;
+}
+
+int writeAv(std::string const& dir, std::string const& videoFlow, std::string const& audioFlow, int seconds, int width, int height, int fps, bool busy)
+{
+    MxlDomain domain(dir, idOf(dir), 200'000'000, true);
+    VideoFormat format;
+    format.width = width;
+    format.height = height;
+    format.rate.num = fps;
+    MxlVideoWriter video(domain, videoFlow, "ttb test picture", "ttb-av:Video", format);
+    MxlAudioWriter audio(domain, audioFlow, "ttb test beep", "ttb-av:Audio", 2);
+    std::vector<std::vector<std::uint8_t>> grains; // the plain picture, or 8 steps of the texture; each without and with the white field
+    for (int i = 0; i < (busy ? 8 : 1); ++i)
+    {
+        grains.push_back(patternGrain(width, height, false, busy ? i + 1 : 0));
+        grains.push_back(patternGrain(width, height, true, busy ? i + 1 : 0));
+    }
+    std::uint64_t index = (grainIndexNow(kRate) / kBlock + 1) * kBlock;
+    std::uint64_t const end = index + static_cast<std::uint64_t>(seconds) * 48000;
+    std::uint64_t grain = grainIndexNow(format.rate) + 1;
+    std::vector<float> buf(kBlock * 2);
+    for (; index < end && gStop == 0; index += kBlock)
+    {
+        sleepUntilIndex(index + kBlock);
+        for (int i = 0; i < kBlock; ++i)
+        {
+            std::uint64_t const s = (index + static_cast<std::uint64_t>(i)) % 48000;
+            buf[static_cast<std::size_t>(2 * i)] = buf[static_cast<std::size_t>(2 * i + 1)] =
+                s < 9600 ? static_cast<float>(0.25 * std::sin(2 * M_PI * 1000 * static_cast<double>(s) / 48000)) : 0.0F;
+        }
+        audio.write(index + kBlock, buf.data(), kBlock, 2);
+        for (; grainTimeNs(format.rate, grain) <= taiNowNs(); ++grain)
+        {
+            bool const flash = grain % static_cast<std::uint64_t>(fps) < static_cast<std::uint64_t>(fps) / 5;
+            auto const& data = grains[grain / 2 % (grains.size() / 2) * 2 + (flash ? 1 : 0)];
+            video.write(grain, data.data(), data.size(), false);
+        }
+    }
+    return 0;
+}
+
+// The 10-bit Y of a v210 pixel.
+int lumaAt(std::uint8_t const* v210, int width, int x, int row)
+{
+    int const index = 2 * x + 1; // of Cb Y Cr Y …
+    auto const* p = v210 + static_cast<std::size_t>(row) * v210Stride(width) + index / 3 * 4;
+    std::uint32_t const word = p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<std::uint32_t>(p[3]) << 24);
+    return static_cast<int>((word >> (10 * (index % 3))) & 0x3FF);
+}
+
+template <typename Reader>
+bool openReader(Reader& reader, MxlDomain& domain, std::string const& flow)
+{
+    for (int i = 0; i < 100 && !reader.open(domain, flow); ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    if (!reader.isOpen())
+    {
+        std::printf("{\"error\":\"cannot open flow %s\"}\n", flow.c_str());
+    }
+    return reader.isOpen();
+}
+
+int snapshot(std::string const& dir, std::string const& flow)
+{
+    MxlDomain domain(dir, idOf(dir), 200'000'000, false);
+    MxlVideoReader reader;
+    if (!openReader(reader, domain, flow))
+    {
+        return 2;
+    }
+    auto const format = reader.format();
+    std::vector<std::uint8_t> grain;
+    bool invalid = false;
+    if (!reader.read(grainIndexNow(format.rate) - 2, 100'000'000, grain, &invalid) || invalid)
+    {
+        std::fprintf(stderr, "no grain\n");
+        return 1;
+    }
+    std::printf("P6\n%d %d\n255\n", format.width, format.height);
+    std::vector<unsigned char> line(static_cast<std::size_t>(format.width) * 3);
+    for (int row = 0; row < format.height; ++row)
+    {
+        auto const* p = grain.data() + static_cast<std::size_t>(row) * v210Stride(format.width);
+        auto const component = [&](int index) {
+            auto const* w = p + index / 3 * 4;
+            std::uint32_t const word = w[0] | (w[1] << 8) | (w[2] << 16) | (static_cast<std::uint32_t>(w[3]) << 24);
+            return static_cast<int>((word >> (10 * (index % 3))) & 0x3FF);
+        };
+        for (int x = 0; x < format.width; ++x)
+        {
+            double const y = (component(2 * x + 1) - 64) / 876.0;
+            double const pb = (component(x / 2 * 4) - 512) / 896.0;
+            double const pr = (component(x / 2 * 4 + 2) - 512) / 896.0;
+            double const r = y + 1.5748 * pr;
+            double const b = y + 1.8556 * pb;
+            double const g = (y - 0.2126 * r - 0.0722 * b) / 0.7152;
+            int i = 0;
+            for (double const v : {r, g, b})
+            {
+                line[static_cast<std::size_t>(3 * x + i++)] = static_cast<unsigned char>(std::lround(std::clamp(v, 0.0, 1.0) * 255));
+            }
+        }
+        std::fwrite(line.data(), 1, line.size(), stdout);
+    }
+    return 0;
+}
+
+int measureAv(std::string const& dir, std::string const& videoFlow, std::string const& audioFlow, int seconds)
+{
+    MxlDomain domain(dir, idOf(dir), 200'000'000, false);
+    MxlVideoReader video;
+    MxlAudioReader audio;
+    if (!openReader(video, domain, videoFlow) || !openReader(audio, domain, audioFlow))
+    {
+        return 2;
+    }
+    auto const format = video.format();
+    std::uint64_t grain = grainIndexNow(format.rate);
+    std::uint64_t index = grainIndexNow(kRate) / kBlock * kBlock;
+    std::uint64_t const end = index + static_cast<std::uint64_t>(seconds) * 48000;
+    long read = 0;
+    long missing = 0;
+    long black = 0;
+    long changed = 0;
+    std::vector<double> videoOn; // ms from the start
+    std::vector<double> audioOn;
+    double const startMs = static_cast<double>(grainTimeNs(kRate, index)) / 1e6;
+    auto const msOf = [&](std::uint64_t ns) { return static_cast<double>(ns) / 1e6 - startMs; };
+    bool lit = true;
+    long quiet = 0;
+    std::uint64_t last = 0;
+    std::vector<float> buf;
+    while (index < end && gStop == 0)
+    {
+        sleepUntilIndex(index + kBlock + 2880); // 60 ms behind, less than the history
+        if (audio.read(index + kBlock, kBlock, 0, buf))
+        {
+            for (int i = 0; i < kBlock; ++i)
+            {
+                bool const loud = std::fabs(buf[static_cast<std::size_t>(i * audio.channels())]) > 0.03F;
+                if (loud && quiet > 14'400) // after 300 ms of quiet
+                {
+                    audioOn.push_back(msOf(grainTimeNs(kRate, index + static_cast<std::uint64_t>(i))));
+                }
+                quiet = loud ? 0 : quiet + 1;
+            }
+        }
+        index += kBlock;
+        for (; grainTimeNs(format.rate, grain) <= grainTimeNs(kRate, index); ++grain)
+        {
+            std::uint8_t const* data = nullptr;
+            std::size_t size = 0;
+            bool invalid = false;
+            if (!video.view(grain, 0, &data, &size, &invalid) || invalid)
+            {
+                ++missing;
+                continue;
+            }
+            ++read;
+            long field = 0;
+            long all = 0;
+            std::uint64_t sum = 1469598103934665603ULL;
+            for (int i = 0; i < 400; ++i)
+            {
+                field += lumaAt(data, format.width, format.width * (45 + i % 20 / 2) / 100, format.height * (65 + i / 20) / 100);
+                int const luma = lumaAt(data, format.width, format.width * (i % 20) / 20 + 7, format.height * (i / 20) / 20 + 7);
+                all += luma;
+                sum = (sum ^ static_cast<std::uint64_t>(luma)) * 1099511628211ULL;
+            }
+            for (int x = 0; x < format.width; x += 4)
+            {
+                // The line in which something moves in the picture of the browser.
+                sum = (sum ^ static_cast<std::uint64_t>(lumaAt(data, format.width, x, format.height * 555 / 1000))) * 1099511628211ULL;
+            }
+            black += all / 400 <= 66 ? 1 : 0;
+            changed += read > 1 && sum != last ? 1 : 0;
+            last = sum;
+            bool const on = field / 400 > 500;
+            if (on && !lit)
+            {
+                videoOn.push_back(msOf(grainTimeNs(format.rate, grain)));
+            }
+            lit = on;
+        }
+    }
+    std::vector<double> apart;
+    for (double const v : videoOn)
+    {
+        auto const near = std::min_element(audioOn.begin(), audioOn.end(), [v](double a, double b) { return std::fabs(a - v) < std::fabs(b - v); });
+        if (near != audioOn.end() && std::fabs(*near - v) < 500)
+        {
+            apart.push_back(*near - v);
+        }
+    }
+    auto const summary = [](std::vector<double> values) {
+        std::sort(values.begin(), values.end());
+        char text[160];
+        std::snprintf(text, sizeof(text), "{\"count\":%zu,\"min\":%.1f,\"median\":%.1f,\"max\":%.1f}", values.size(), values.empty() ? 0 : values.front(),
+            values.empty() ? 0 : values[values.size() / 2], values.empty() ? 0 : values.back());
+        return std::string(text);
+    };
+    auto const inSecond = [&](std::vector<double> values) {
+        for (auto& v : values)
+        {
+            v = std::fmod(v + std::fmod(startMs, 1000.0), 1000.0);
+        }
+        return values;
+    };
+    std::printf("{\"format\":\"%s\",\"grains\":%ld,\"missing\":%ld,\"black\":%ld,\"changed\":%ld,\"video_ms\":%s,\"audio_ms\":%s,\"audio_minus_video_ms\":%s}\n",
+        format.label().c_str(), read, missing, black, changed, summary(inSecond(videoOn)).c_str(), summary(inSecond(audioOn)).c_str(), summary(apart).c_str());
+    return 0;
+}
+
 int lag(std::string const& dir, std::string const& flow, int seconds)
 {
     MxlDomain domain(dir, idOf(dir), 200'000'000, false);
@@ -240,7 +514,7 @@ int main(int argc, char** argv)
 {
     if (argc < 5)
     {
-        std::fprintf(stderr, "usage: ttb-flow-tool write|write-video|measure|lag <domain dir> <flow id> <seconds> [hz|threshold]\n");
+        std::fprintf(stderr, "usage: ttb-flow-tool write|write-video|write-av|measure|measure-av|snapshot|lag <domain dir> <flow id> <seconds> [hz|threshold]\n");
         return 64;
     }
     std::string const cmd = argv[1];
@@ -266,6 +540,25 @@ int main(int argc, char** argv)
         if (cmd == "measure")
         {
             return measure(argv[2], argv[3], std::atoi(argv[4]), argc > 5 ? std::atof(argv[5]) : -30.0);
+        }
+        if (cmd == "write-av" && argc > 5)
+        {
+            int width = 1920;
+            int height = 1080;
+            if (argc > 6)
+            {
+                std::sscanf(argv[6], "%dx%d", &width, &height);
+            }
+            return writeAv(argv[2], argv[3], argv[5], std::atoi(argv[4]), width, height, argc > 7 ? std::atoi(argv[7]) : 50,
+                argc > 8 && std::string(argv[8]) == "busy");
+        }
+        if (cmd == "measure-av" && argc > 5)
+        {
+            return measureAv(argv[2], argv[3], argv[5], std::atoi(argv[4]));
+        }
+        if (cmd == "snapshot")
+        {
+            return snapshot(argv[2], argv[3]);
         }
         if (cmd == "lag")
         {

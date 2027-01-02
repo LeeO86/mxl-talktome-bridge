@@ -78,6 +78,7 @@ struct ProducerInfo
     std::string appType; // appData.type: "talk", "conference", "user", "feed", …
     int appId = 0;       // appData.id (the conference, user or feed the talker talks into)
     bool retainOnly = false;
+    bool video = false; // feed video (F13); servers before it send no kind: audio
 };
 
 struct ConsumerInfo
@@ -89,6 +90,11 @@ struct ConsumerInfo
     int payloadType = 0;
     std::uint32_t ssrc = 0;
     int channels = 2;
+    std::string mimeType; // "audio/opus", "video/VP8", "video/H264"
+    // Video: packets that are sent again come with their own SSRC and payload type (RFC 4588), 0 = not.
+    std::uint32_t rtxSsrc = 0;
+    int rtxPayloadType = 0;
+    int orientationId = 0; // the id of the video orientation header extension, 0 = not sent
 };
 
 struct BridgeEvent
@@ -110,6 +116,7 @@ struct TargetAudio
 struct SessionInfo
 {
     std::string id;
+    bool feedVideo = false; // the server gives this session the video of its feeds
     std::vector<TargetAudio> targetAudio;
     picojson::value panelSettings; // the bridge user's remote panel settings ({revision, storage})
 };
@@ -165,7 +172,7 @@ public:
     // GET /api/v1/health: the server's appVersion ("" when it sends none).
     ApiResult<std::string> health();
 
-    ApiResult<SessionInfo> createSession(std::string const& bridgeId, std::string const& portId);
+    ApiResult<SessionInfo> createSession(std::string const& bridgeId, std::string const& portId, bool feedVideo = false);
     ApiResult<bool> deleteSession(std::string const& sessionId, std::string const& reason);
     ApiResult<bool> heartbeat(std::string const& sessionId, picojson::object const& body);
     ApiResult<std::vector<BridgeEvent>> pollEvents(std::string const& sessionId);
@@ -178,6 +185,8 @@ public:
     ApiResult<bool> producerAction(std::string const& sessionId, std::string const& producerId, bool resume);
     ApiResult<bool> talkState(std::string const& sessionId, bool talking, std::vector<TalkTarget> const& targets, bool locked);
     ApiResult<ConsumerInfo> createConsumer(std::string const& sessionId, std::string const& producerId);
+    // The same for feed video. A 403 says that the bridge user may not see it, not that the token is wrong.
+    ApiResult<ConsumerInfo> createVideoConsumer(std::string const& sessionId, std::string const& producerId);
     ApiResult<bool> resumeConsumer(std::string const& sessionId, std::string const& consumerId);
     ApiResult<bool> deleteConsumer(std::string const& sessionId, std::string const& consumerId);
     // `extra` adds fields to the result (volume, muted, report).
@@ -199,7 +208,8 @@ public:
     ApiResult<std::vector<NamedId>> users(int productionId);
 
 private:
-    HttpResult call(std::string const& method, std::string const& path, std::string const& body, bool useKey = false);
+    HttpResult call(std::string const& method, std::string const& path, std::string const& body, bool useKey = false, bool keepTokenOn403 = false);
+    ApiResult<ConsumerInfo> consume(std::string const& sessionId, std::string const& producerId, bool video);
     std::vector<std::string> authHeaders(bool useKey) const;
 
     std::string base_;

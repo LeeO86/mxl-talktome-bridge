@@ -233,6 +233,7 @@ ProducerInfo parseProducer(picojson::value const& value)
     p.speakerName = json::fieldString(value, "speakerName");
     p.speakerKind = json::fieldString(value, "speakerKind");
     p.retainOnly = json::fieldBool(value, "retainOnly", false);
+    p.video = json::fieldString(value, "kind") == "video";
     if (auto const app = json::field(value, "appData"))
     {
         p.appType = json::fieldString(*app, "type");
@@ -258,10 +259,34 @@ ConsumerInfo parseConsumer(picojson::value const& value)
             auto const& codec = codecs->get<picojson::array>().front();
             c.payloadType = json::fieldInt(codec, "payloadType", 0);
             c.channels = json::fieldInt(codec, "channels", 2);
+            c.mimeType = json::fieldString(codec, "mimeType");
+            for (auto const& other : codecs->get<picojson::array>())
+            {
+                auto const parameters = json::field(other, "parameters");
+                if (json::fieldString(other, "mimeType") == "video/rtx" && parameters && json::fieldInt(*parameters, "apt", -1) == c.payloadType)
+                {
+                    c.rtxPayloadType = json::fieldInt(other, "payloadType", 0);
+                }
+            }
         }
         if (auto const enc = json::field(*rtp, "encodings"); enc && enc->is<picojson::array>() && !enc->get<picojson::array>().empty())
         {
-            c.ssrc = asU32(enc->get<picojson::array>().front(), "ssrc");
+            auto const& encoding = enc->get<picojson::array>().front();
+            c.ssrc = asU32(encoding, "ssrc");
+            if (auto const rtx = json::field(encoding, "rtx"))
+            {
+                c.rtxSsrc = asU32(*rtx, "ssrc");
+            }
+        }
+        if (auto const extensions = json::field(*rtp, "headerExtensions"); extensions && extensions->is<picojson::array>())
+        {
+            for (auto const& extension : extensions->get<picojson::array>())
+            {
+                if (json::fieldString(extension, "uri") == "urn:3gpp:video-orientation")
+                {
+                    c.orientationId = json::fieldInt(extension, "id", 0);
+                }
+            }
         }
     }
     return c;
@@ -340,11 +365,11 @@ std::vector<std::string> TtmApi::authHeaders(bool useKey) const
     return {"Authorization: Bearer " + secret, "x-api-key: " + secret};
 }
 
-HttpResult TtmApi::call(std::string const& method, std::string const& path, std::string const& body, bool useKey)
+HttpResult TtmApi::call(std::string const& method, std::string const& path, std::string const& body, bool useKey, bool keepTokenOn403)
 {
     bool const usedToken = !useKey && !token().empty();
     auto result = httpRequest(options_, method, base_ + path, body, authHeaders(useKey));
-    if ((result.status == 401 || result.status == 403) && usedToken)
+    if ((result.status == 401 || (result.status == 403 && !keepTokenOn403)) && usedToken)
     {
         // The token is refused: forget it, the next announce uses the API key (F10).
         setToken({});
@@ -443,11 +468,15 @@ ApiResult<std::string> TtmApi::health()
     return r.ok() ? success(r, json::fieldString(bodyOf(r), "appVersion")) : failed<std::string>(r);
 }
 
-ApiResult<SessionInfo> TtmApi::createSession(std::string const& bridgeId, std::string const& portId)
+ApiResult<SessionInfo> TtmApi::createSession(std::string const& bridgeId, std::string const& portId, bool feedVideo)
 {
     picojson::object body;
     body["bridgeId"] = picojson::value(bridgeId);
     body["portId"] = picojson::value(portId);
+    if (feedVideo)
+    {
+        body["feedVideo"] = picojson::value(true);
+    }
     auto const r = call("POST", "/api/v1/bridge/sessions", picojson::value(body).serialize());
     if (!r.ok())
     {
@@ -463,6 +492,7 @@ ApiResult<SessionInfo> TtmApi::createSession(std::string const& bridgeId, std::s
         bad.error = "no sessionId in the answer";
         return failed<SessionInfo>(bad);
     }
+    info.feedVideo = json::fieldBool(v, "feedVideo", false);
     if (auto const panel = json::field(v, "panelSettings"))
     {
         info.panelSettings = *panel;
@@ -575,10 +605,20 @@ ApiResult<bool> TtmApi::talkState(std::string const& sessionId, bool talking, st
 
 ApiResult<ConsumerInfo> TtmApi::createConsumer(std::string const& sessionId, std::string const& producerId)
 {
+    return consume(sessionId, producerId, false);
+}
+
+ApiResult<ConsumerInfo> TtmApi::createVideoConsumer(std::string const& sessionId, std::string const& producerId)
+{
+    return consume(sessionId, producerId, true);
+}
+
+ApiResult<ConsumerInfo> TtmApi::consume(std::string const& sessionId, std::string const& producerId, bool video)
+{
     picojson::object body;
     body["producerId"] = picojson::value(producerId);
     body["rtpHandshake"] = picojson::value(true);
-    auto const r = call("POST", "/api/v1/bridge/sessions/" + urlEncode(sessionId) + "/consumers", picojson::value(body).serialize());
+    auto const r = call("POST", "/api/v1/bridge/sessions/" + urlEncode(sessionId) + "/consumers", picojson::value(body).serialize(), false, video);
     return r.ok() ? success(r, parseConsumer(bodyOf(r))) : failed<ConsumerInfo>(r);
 }
 

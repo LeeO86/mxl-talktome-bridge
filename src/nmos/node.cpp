@@ -24,10 +24,12 @@
 #include "nmos/capabilities.h"
 #include "nmos/channels.h"
 #include "nmos/clock_name.h"
+#include "nmos/colorspace.h"
 #include "nmos/connection_api.h"
 #include "nmos/connection_resources.h"
 #include "nmos/format.h"
 #include "nmos/group_hint.h"
+#include "nmos/interlace_mode.h"
 #include "nmos/log_gate.h"
 #include "nmos/media_type.h"
 #include "nmos/model.h"
@@ -39,7 +41,9 @@
 #include "nmos/resources.h"
 #include "nmos/server.h"
 #include "nmos/settings.h"
+#include "nmos/transfer_characteristic.h"
 #include "nmos/transport.h"
+#include "sdp/json.h"
 #include "slog/all_in_one.h"
 #endif
 
@@ -72,12 +76,14 @@ struct NmosNode::Impl
         bool const bulk = path.find("/bulk/senders") != std::string::npos;
         for (auto const& c : channels())
         {
-            auto const id = ids.returnSender(c.number);
-            if (bulk || path.find("/single/senders/" + id) != std::string::npos)
+            for (auto const& id : {ids.returnSender(c.number), ids.videoReturnSender(c.number)})
             {
-                std::lock_guard const lock(clientsMu);
-                clients[bulk ? "" : id] = {++requests, address};
-                return;
+                if (bulk || path.find("/single/senders/" + id) != std::string::npos)
+                {
+                    std::lock_guard const lock(clientsMu);
+                    clients[bulk ? "" : id] = {++requests, address};
+                    return;
+                }
             }
         }
     }
@@ -150,6 +156,12 @@ std::string NmosNode::summaryJson() const
         add("sender", ids.returnSender(c.number), "return audio");
         resources.back().get<picojson::object>()["enabled"] = picojson::value(c.returnEnabled);
         add("flow", ids.returnFlow(c.number), "return audio flow");
+        if (env.videoReturnChannels.count(c.number) != 0)
+        {
+            add("sender", ids.videoReturnSender(c.number), "feed video return");
+            resources.back().get<picojson::object>()["enabled"] = picojson::value(c.videoReturnEnabled);
+            add("flow", ids.videoReturnFlow(c.number, env.videoReturnFormat), "feed video return flow");
+        }
     }
     o["resources"] = picojson::value(resources);
     {
@@ -381,7 +393,12 @@ void NmosNode::start()
                         {
                             if (id == impl_->ids.returnSender(c.number))
                             {
-                                impl_->onSender(c.number, a.enable, id, impl_->clientOf(id));
+                                impl_->onSender(c.number, false, a.enable, id, impl_->clientOf(id));
+                                break;
+                            }
+                            if (id == impl_->ids.videoReturnSender(c.number))
+                            {
+                                impl_->onSender(c.number, true, a.enable, id, impl_->clientOf(id));
                                 break;
                             }
                             if (id == impl_->ids.audioReceiver(c.number) || id == impl_->ids.videoReceiver(c.number))
@@ -438,8 +455,25 @@ void NmosNode::start()
                         receiver.data[U("subscription")][U("sender_id")] = web::json::value::string(us(senderId));
                     }
                 };
+                std::vector<nmos::id> senderIds;
+                auto addSender = [&](std::string const& id, std::string const& flowId, std::string const& name, std::string const& group, std::string const& role, bool enabled) {
+                    auto sender = nmos::make_sender(us(id), us(flowId), nmos::transports::mxl, us(ids.device), utility::string_t{}, std::vector<utility::string_t>{},
+                        nodeModel.settings);
+                    sender.data[U("label")] = web::json::value::string(us(name));
+                    // Follows master_enable only (IS-04: "enabled and configured to send data"), not the signal.
+                    sender.data[U("subscription")][U("active")] = web::json::value::boolean(enabled);
+                    tagGroup(sender, group, role);
+                    ensure(nodeModel.node_resources, std::move(sender));
+                    auto connection = nmos::make_connection_mxl_sender(us(id), us(impl_->outputDomainId), us(flowId));
+                    connection.data[U("active")][U("master_enable")] = web::json::value::boolean(enabled);
+                    connection.data[U("active")][U("transport_params")][0][U("mxl_domain_id")] = web::json::value::string(us(impl_->outputDomainId));
+                    connection.data[U("active")][U("transport_params")][0][U("mxl_flow_id")] = web::json::value::string(us(flowId));
+                    connection.data[U("staged")] = connection.data[U("active")];
+                    ensure(nodeModel.connection_resources, std::move(connection));
+                    senderIds.push_back(us(id));
+                };
                 auto sync = [&] {
-                    std::vector<nmos::id> senderIds;
+                    senderIds.clear();
                     std::vector<nmos::id> receiverIds;
                     for (auto const& c : impl_->channels())
                     {
@@ -456,20 +490,26 @@ void NmosNode::start()
                         flow.data[U("channel_count")] = 2;
                         tagGroup(flow, label, "Return");
                         ensure(nodeModel.node_resources, std::move(flow));
-                        auto sender = nmos::make_sender(us(ids.returnSender(c.number)), us(ids.returnFlow(c.number)), nmos::transports::mxl, us(ids.device), utility::string_t{},
-                            std::vector<utility::string_t>{}, nodeModel.settings);
-                        sender.data[U("label")] = web::json::value::string(us(label + " TalkToMe return"));
-                        // Follows master_enable only (IS-04: "enabled and configured to send data"), not the signal.
-                        sender.data[U("subscription")][U("active")] = web::json::value::boolean(c.returnEnabled);
-                        tagGroup(sender, label, "Return");
-                        ensure(nodeModel.node_resources, std::move(sender));
-                        auto connection = nmos::make_connection_mxl_sender(us(ids.returnSender(c.number)), us(impl_->outputDomainId), us(ids.returnFlow(c.number)));
-                        connection.data[U("active")][U("master_enable")] = web::json::value::boolean(c.returnEnabled);
-                        connection.data[U("active")][U("transport_params")][0][U("mxl_domain_id")] = web::json::value::string(us(impl_->outputDomainId));
-                        connection.data[U("active")][U("transport_params")][0][U("mxl_flow_id")] = web::json::value::string(us(ids.returnFlow(c.number)));
-                        connection.data[U("staged")] = connection.data[U("active")];
-                        ensure(nodeModel.connection_resources, std::move(connection));
-                        senderIds.push_back(us(ids.returnSender(c.number)));
+                        addSender(ids.returnSender(c.number), ids.returnFlow(c.number), label + " TalkToMe return", label, "Return", c.returnEnabled);
+                        if (env.videoReturnChannels.count(c.number) != 0)
+                        {
+                            // Feed video return (F13): the video of a feed that the port hears.
+                            auto const& format = env.videoReturnFormat;
+                            auto const flowId = ids.videoReturnFlow(c.number, format);
+                            auto const name = label + " TalkToMe feed video return";
+                            nmos::rational const rate{format.rate.num, format.rate.den};
+                            auto videoSource = nmos::make_video_source(us(ids.videoReturnSource(c.number)), us(ids.device), rate, nodeModel.settings);
+                            videoSource.data[U("label")] = web::json::value::string(us(name));
+                            tagGroup(videoSource, label, "Feed video return");
+                            ensure(nodeModel.node_resources, std::move(videoSource));
+                            auto videoFlow = nmos::make_coded_video_flow(us(flowId), us(ids.videoReturnSource(c.number)), us(ids.device), rate, format.width, format.height,
+                                nmos::interlace_modes::progressive, nmos::colorspaces::BT709, nmos::transfer_characteristics::SDR, sdp::samplings::YCbCr_4_2_2, 10,
+                                nmos::media_types::video_v210, nodeModel.settings);
+                            videoFlow.data[U("label")] = web::json::value::string(us(name));
+                            tagGroup(videoFlow, label, "Feed video return");
+                            ensure(nodeModel.node_resources, std::move(videoFlow));
+                            addSender(ids.videoReturnSender(c.number), flowId, name, label, "Feed video return", c.videoReturnEnabled);
+                        }
 
                         // Talk audio (MXL → TalkToMe) and feed video receivers.
                         auto audio = nmos::make_receiver(us(ids.audioReceiver(c.number)), us(ids.device), nmos::transports::mxl, {}, nmos::formats::audio,

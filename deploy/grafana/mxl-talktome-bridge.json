@@ -747,6 +747,126 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "type": "row",
+      "title": "Feed video return",
+      "id": 27,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 52
+      },
+      "panels": []
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 53
+      },
+      "id": 28,
+      "title": "Feed video return, grains",
+      "type": "timeseries",
+      "description": "Written per second with a picture or black; missed = not written in time",
+      "targets": [
+        {
+          "expr": "rate(mxl_talktome_bridge_video_return_grains_total[1m])",
+          "legendFormat": "channel {{channel}} {{kind}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 53
+      },
+      "id": 29,
+      "title": "Feed video return, losses",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "rate(mxl_talktome_bridge_video_return_packets_total{kind=~\"lost|retransmitted\"}[1m])",
+          "legendFormat": "channel {{channel}} packets {{kind}}",
+          "refId": "A"
+        },
+        {
+          "expr": "rate(mxl_talktome_bridge_video_return_pictures_total{kind!=\"converted\"}[1m])",
+          "legendFormat": "channel {{channel}} pictures {{kind}}",
+          "refId": "B"
+        },
+        {
+          "expr": "rate(mxl_talktome_bridge_video_return_keyframe_requests_total[1m])",
+          "legendFormat": "channel {{channel}} key frames asked for",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 53
+      },
+      "id": 30,
+      "title": "Feed video return, delay and lip sync",
+      "type": "timeseries",
+      "description": "",
+      "targets": [
+        {
+          "expr": "mxl_talktome_bridge_video_return_delay_seconds",
+          "legendFormat": "channel {{channel}} picture",
+          "refId": "A"
+        },
+        {
+          "expr": "mxl_talktome_bridge_video_return_audio_delay_seconds",
+          "legendFormat": "channel {{channel}} sound waits",
+          "refId": "B"
+        },
+        {
+          "expr": "mxl_talktome_bridge_video_return_sync_error_seconds",
+          "legendFormat": "channel {{channel}} sound minus picture",
+          "refId": "C"
+        }
+      ]
     }
   ],
   "schemaVersion": 39,

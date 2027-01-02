@@ -5,6 +5,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+The video of a TalkToMe feed can be written into MXL, for example the camera of a remote commentator. It is off by
+default: without the new settings the NMOS resources, the ids, the CPU load and the shared memory are the same as in 1.3.0.
+
+### Added
+
+- **Feed video return** (F13): `VIDEO_RETURN_CHANNELS` (`all`, `none`, `1,3-4`) and `VIDEO_RETURN_FORMAT` (default `1080p50`)
+  give a channel one more NMOS sender, `L TalkToMe feed video return` with the group hint `L:Feed video return` and a
+  `video/v210` flow. VP8 and H.264; black without a picture; `master_enable` as for the return audio, and while it is false
+  nothing is received or decoded. The feed's sound in the return audio is kept in step with it (at most 400 ms). It needs a TalkToMe that gives feed video to bridges (no release up to
+  1.6.14 does); with an older one the status and the log (`feed_video_return_unsupported`) say so.
+- `video_return` per channel in `/api/v1/status`, `sync_delay_ms` per consumer; `feed video return` and `feed video return flow`
+  in `/api/v1/nmos`; the metrics `video_return_*` and `sender_enabled{sender="video_return"}`; a table in the web UI under Channels.
+- `video_return_enabled` (IS-05 state) and `video_return_feed_id` (settings API and import) per channel in `bridge.json`.
+- `/livez` and `/readyz` count the threads and the flows of the feed video return.
+- Build arguments `BUILD_JOBS` (fewer compile jobs) and `MXL_TARGET_ARCH` (an image for a CPU without AVX2).
+- The CI runs the unit tests with ASan and UBSan and random input for the parsers.
+- Integration tests `feed_video_sync.py` and `feed_video_return.py`; the CMake option `TTB_SANITIZE`.
+
+### Changed
+
+- FFmpeg in the image also has its own VP8 and H.264 decoders (LGPL).
+
 ## [1.3.0] - 2026-12-29
 
 A controller can switch a return sender off and on, `/livez` sees a media thread that hangs, and a
