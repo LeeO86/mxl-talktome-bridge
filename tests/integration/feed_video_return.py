@@ -9,7 +9,7 @@ does not give feed video to bridges (TTM_IMAGE is then such a version) and runs 
 Needs docker, and for the browser the Playwright image; its npm package comes from PLAYWRIGHT_DIR (a directory
 with node_modules/playwright) or is installed into a volume. Everything runs on an internal network.
 Environment: PREFIX, SUBNET (a /24), BROWSER_IMAGE, NETEM_IMAGE (an image with tc, else one is built), KEEP=1 (leave the containers), FORMAT,
-ONE_PRODUCTION=1 (do not switch several productions on in TalkToMe).
+SEVERAL_PRODUCTIONS=1 (switch them on in TalkToMe; its default is one).
 """
 import json
 import os
@@ -203,9 +203,7 @@ def seed():
         ids[name] = ttm("POST", "/feeds", {"name": name, "password": PASSWORD})["id"]
         ttm("PUT", f"/admin/feeds/{ids[name]}/feed-video", {"allowFeedVideo": True})
     assign("comm cam")
-    if ENV("ONE_PRODUCTION") != "1":
-        # The first TalkToMe with feed video for bridges gives a bridge user its feeds only with several
-        # productions switched on.
+    if ENV("SEVERAL_PRODUCTIONS") == "1":
         http(f"https://{TTM_IP}:8443/admin/settings/multiple-productions", "PUT", {"enabled": True}, {"Cookie": cookie})
 
 
@@ -434,6 +432,8 @@ def test_bridge():
     switch(False)
     check(feed_audio().get("active"), "the audio goes on")
     switch(True)
+    began = time.monotonic()
+    check(running(3), "the picture follows, black until then", f"{time.monotonic() - began:.1f} s after the flow")
     m = measure(3)
     check(m["black"] == 0 and m["missing"] == 0, "with the picture", m)
     order("close")
@@ -515,10 +515,10 @@ def test_load():
     before, begin = cpu(), time.monotonic()
     time.sleep(20)
     after = cpu()
-    shm = docker("exec", BRIDGE, "du", "-sm", flows()[0]).split()[0]
+    shm = int(docker("exec", BRIDGE, "du", "-sB1", flows()[0]).split()[0]) / 1e6
     s = video()
     print(f"     {s['format']} from {s['source']} at {s['fps']:.1f} fps: CPU {100 * (after[0] - before[0]) / (time.monotonic() - begin):.0f} % of one core, "
-          f"resident {after[1]:.0f} MB, MXL domain {shm} MB, decode and convert {s['decode_ms']:.1f} ms, delay {s['delay_ms']:.0f} ms")
+          f"resident {after[1]:.0f} MB, MXL domain {shm:.0f} MB, decode and convert {s['decode_ms']:.1f} ms, delay {s['delay_ms']:.0f} ms")
     check(after[2] == before[2], "no late audio tick")
 
 

@@ -9,7 +9,9 @@ say exactly when each picture and sample belongs, and the lip sync can be checke
 
 GET /control?name=value sets: video_delay, audio_delay (ms), rotation (0, 90, 180, 270), loss and damage (percent of the video
 packets that are lost, or have wrong bytes),
-probes (1: packets with foreign SSRCs and garbage), refuse (1: 403 on the video consumer), support (0: no feedVideo
+rtx (0: lost packets are never sent again), fast (the
+video goes on as a recording of its last second with so many pictures per second, 0 = live), probes (1: packets with foreign SSRCs and
+garbage), refuse (1: 403 on the video consumer), support (0: no feedVideo
 in the answers), announced (0: the video producer is gone).
 """
 import heapq
@@ -27,10 +29,41 @@ from urllib.parse import parse_qsl, urlparse
 
 IP = sys.argv[1]
 TAI_NOW = lambda: time.clock_gettime(time.CLOCK_TAI)
-control = dict(video_delay=0, audio_delay=0, rotation=0, loss=0, damage=0, probes=0, refuse=0, support=1, announced=1)
+control = dict(video_delay=0, audio_delay=0, rotation=0, loss=0, damage=0, rtx=1, fast=0, probes=0, refuse=0, support=1, announced=1)
 lock = threading.RLock()
 bridges, events = {}, {}
 AUDIO, VIDEO = "audio-producer", "video-producer"
+
+
+class Recording:
+    """The H.264 pictures since the last key frame but one, given out again with another rate and new times."""
+
+    def __init__(self):
+        self.pictures, self.open, self.start, self.sent = [], [], None, 0
+
+    def add(self, data):
+        if self.start is not None:
+            return
+        if not self.open and is_key(data[12:]) and len(self.pictures) >= 25:
+            self.pictures = []
+        self.open.append(data)
+        if data[1] & 0x80:
+            if self.pictures or is_key(self.open[0][12:]):
+                self.pictures.append(self.open)
+            self.open = []
+
+    def due(self):
+        """Packets whose time has come, with RTP times on a grid of the rate."""
+        out, rate = [], control["fast"]
+        if self.start is None:
+            if len(self.pictures) < 20:
+                return out
+            self.start = int(TAI_NOW() * rate)
+        while self.start + self.sent <= TAI_NOW() * rate:
+            stamp = ((self.start + self.sent) * 90000 // rate) % 2**32
+            out += [p[:4] + struct.pack("!I", stamp) + p[8:] for p in self.pictures[self.sent % len(self.pictures)]]
+            self.sent += 1
+        return out
 
 
 class Stream:
@@ -70,10 +103,11 @@ def pli(stream):
 
 
 def relay():
-    queue, count = [], 0
+    queue, count, recording = [], 0, Recording()
     next_report = 0
     while True:
-        wait = max(0, min(0.05, queue[0][0] - time.monotonic())) if queue else 0.05
+        idle = 0.005 if control["fast"] else 0.05
+        wait = max(0, min(idle, queue[0][0] - time.monotonic())) if queue else idle
         sockets = {s.inside: (s, True) for s in streams.values()} | {s.outside: (s, False) for s in streams.values()}
         for ready in select.select(list(sockets), [], [], wait)[0]:
             stream, inside = sockets[ready]
@@ -81,12 +115,21 @@ def relay():
             if inside:
                 stream.sender = address
                 if len(data) > 12 and not 192 <= data[1] <= 223:
-                    count += 1
-                    delay = control[f"{stream.name}_delay"] / 1000
-                    heapq.heappush(queue, (time.monotonic() + delay, count, stream, data))
+                    arrived = [data]
+                    if stream.name == "video":
+                        recording.add(data)
+                        arrived = [] if control["fast"] else arrived
+                    for packet in arrived:
+                        count += 1
+                        heapq.heappush(queue, (time.monotonic() + control[f"{stream.name}_delay"] / 1000, count, stream, packet))
             else:
                 stream.receiver = address
                 from_receiver(stream, data)
+        for packet in recording.due() if control["fast"] else []:
+            count += 1
+            heapq.heappush(queue, (time.monotonic() + control["video_delay"] / 1000, count, streams[VIDEO], packet))
+        if not control["fast"] and recording.start is not None:
+            recording = Recording() # live again
         while queue and queue[0][0] <= time.monotonic():
             _, _, stream, data = heapq.heappop(queue)
             forward(stream, data)
@@ -108,7 +151,7 @@ def from_receiver(stream, data):
         kind, form = data[at + 1], data[at] & 31
         if kind == 206 and form == 1:
             pli(stream)
-        if kind == 205 and form == 1:
+        if kind == 205 and form == 1 and control["rtx"]:
             for i in range(at + 12, at + size, 4):
                 first, mask = struct.unpack_from("!HH", data, i)
                 for number in [first] + [(first + 1 + b) % 65536 for b in range(16) if mask >> b & 1]:
