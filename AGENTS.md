@@ -22,7 +22,7 @@ Instructions for coding agents working on `mxl-talktome-bridge`.
   opening and releasing of return flows on the engine's helper thread. The feed video return
   (`src/video/return.cpp`) has two threads of its own per channel; a decoder never runs on another one.
 - Whatever parses data from the network (`src/rtp/`) checks every length and has a test with random input;
-  run it with `-DTTB_SANITIZE=ON` after a change.
+  CI runs it with `-DTTB_SANITIZE=ON`.
 - Never put the API key or the bridge token into `bridge.json`, a log line, the API or an export.
 - Metric names, env names, the API and `bridge.json` are public interfaces: a change needs a
   CHANGELOG entry.

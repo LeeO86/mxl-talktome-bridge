@@ -39,6 +39,21 @@ jobs:
           path: image.tar.gz
           retention-days: 3
 
+  # The parsers of network data get random, cut and changed packets, in a build with ASan and UBSan. Neither MXL nor
+  # nmos-cpp is needed for it.
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake g++ ninja-build pkg-config libopus-dev libcurl4-openssl-dev
+      - name: Build with the sanitizers
+        run: cmake -S . -B build-sanitizers -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DTTB_SANITIZE=ON && cmake --build build-sanitizers --target unit-tests
+      - name: Unit tests, the random input 20 times as long
+        env:
+          TTB_FUZZ_ROUNDS: "20"
+        run: build-sanitizers/unit-tests
+
   lifecycle:
     needs: image
     runs-on: ubuntu-24.04
