@@ -65,13 +65,16 @@ The MXL and nmos-cpp pins are the same as in mxl-webrtc-monitor and mxl-srt-gate
   the sound follows the grains that the pictures really got, not their computed time. What a browser
   does to sound or picture before it gives them a time cannot be seen: TalkToMe's commentary mode sends a
   processed copy of the microphone, which is about 25 ms late against the camera.
+- **Feed video return, too much to do.** At most 30 whole frames (16 MB) wait for the decoder, then it starts again at a
+  key frame. At most 30 pictures wait for their grain, which is 400 ms of lip sync and 100 ms of network at 60 fps; when
+  more would wait, every second one goes. Dropping the oldest instead would push out each picture before its time.
 - **Feed video return, output.** Progressive 720 and 1080 lines with the rates of the other functions. No
   interlaced output, no frame rate conversion.
 
 ## Open
 
 - Test 9 with a real TalkToMe and a browser is not in CI: no released TalkToMe image has the server side
-  yet. CI runs `feed_video_sync.py` with a stand-in, and the check that the pinned versions are told apart.
+  yet (it is in TalkToMe's branch `commentary`). CI runs `feed_video_sync.py` with a stand-in, and the check that the pinned versions are told apart.
 - A phone and Safari (H.264 from a browser, turned pictures) were not tested; turned pictures and H.264
   are tested with a second bridge as the sender.
 - Test 6 checks that TalkToMe receives the feed video RTP and that the bridge sends 25 fps; a

@@ -90,7 +90,8 @@ spec:
             - { name: TALKTOME_API_KEY_FILE, value: /secrets/talktome/api-key }
             - { name: CHANNELS, value: "4" }
             # Feed video return (a TalkToMe camera as an MXL flow): all, none, or channels like "1,3-4". Each
-            # takes about 80 MB of shared memory at 1080p50 and up to one CPU core.
+            # takes 55 MB of shared memory at 1080p50 (13 MB at 720p25), up to 166 MB of memory for pictures that wait
+            # (75 MB), and a fifth of a CPU core to a whole one. See README, Resources.
             - { name: VIDEO_RETURN_CHANNELS, value: "none" }
             - { name: VIDEO_RETURN_FORMAT, value: "1080p50" }
             # Behind a proxy: HTTPS_PROXY / NO_PROXY and, for a TLS-intercepting proxy, TALKTOME_CA_FILE.

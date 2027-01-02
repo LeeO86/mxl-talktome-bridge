@@ -290,6 +290,7 @@ All names start with `mxl_talktome_bridge_`.
 | `video_return_packets_total` | `channel`, `kind` | RTP packets: `received`, `lost`, `malformed`, `retransmitted` (came again on request) |
 | `video_return_keyframe_requests_total` | `channel` | Key frames asked for |
 | `video_return_decoder_errors_total` | `channel` | Frames that the decoder refused |
+| `video_return_overflows_total` | `channel` | Times that all waiting frames were dropped because the CPU is too slow |
 | `video_return_delay_seconds` | `channel` | From the last packet of a picture to its MXL time (mean) |
 | `video_return_audio_delay_seconds` | `channel` | How much later the feed's sound plays so that it fits the picture |
 | `video_return_sync_error_seconds` | `channel` | Sound minus picture on the MXL time line; above 0 the sound is late |
@@ -319,8 +320,9 @@ video only to users and guests that have the feed assigned.
 ## Feed video return
 
 The other direction: the video of a TalkToMe feed as an MXL flow, for example the camera of a remote
-commentator who works with TalkToMe in a browser. It needs a TalkToMe that gives feed video to bridges (no
-release up to 1.6.14 does); with an older one the status and the log say so, the flow is black and everything
+commentator who works with TalkToMe in a browser. It needs a TalkToMe that gives feed video to bridges. No
+release does yet (the last one is 1.6.14); to try it, build TalkToMe from the branch
+[`commentary`](https://github.com/thepoison606/talktome/tree/commentary), which has the server part. With an older one the status and the log say so, the flow is black and everything
 else works.
 
 1. Set `VIDEO_RETURN_CHANNELS` (for example `1`) and `VIDEO_RETURN_FORMAT`. Each of these channels gets one
@@ -337,8 +339,13 @@ else works.
   The size may change at any time. TalkToMe's web client sends 1280×720 at 15 fps at most.
 - **Always there.** Every grain is written: black without a feed and 1.5 s after the last picture. The frame rate
   is matched by repeating or leaving out pictures.
-- **Losses.** The bridge asks for a lost packet again (RTCP NACK) and waits 100 ms for it, then it asks for a key
-  frame (PLI, at most two per second) and keeps the last good picture until then. A broken picture is never shown.
+- **Losses.** The bridge asks for a lost packet again (RTCP NACK) and waits 100 ms for it, also with many gaps at the
+  same time. Then it asks for a key frame (PLI, at most two per second) and keeps the last good picture until then.
+  A picture that is known to be incomplete is never shown.
+- **Too slow.** When the CPU cannot decode the feed, pictures are left out, at least five per second are still shown, and
+  above 30 waiting frames (or 16 MB) the bridge starts again at a key frame: `overflows`, log `feed_video_return_too_slow`.
+- **Switched off.** While IS-05 has the sender off, the bridge takes no video from TalkToMe, decodes nothing and does not
+  delay the sound. Switched on again, the flow is there at once, black at first; the picture follows within a second.
 - **Lip sync.** The feed's sound is in the channel's return audio. The bridge compares both by the RTCP sender
   reports and delays the earlier one, normally the sound, by 400 ms at most. Other talkers are not delayed.
   `sync.limited` shows that 400 ms are not enough. When the camera starts while the sound already runs, the sound
@@ -349,13 +356,13 @@ else works.
 
 | Field | Meaning |
 | --- | --- |
-| `state` | `no_port` (no user port plays into the channel), `unsupported` (TalkToMe is too old), `waiting` (no feed with video), `refused` (403: not assigned or not allowed), `error`, `connecting` (no picture yet), `running`, `no_picture` (they stopped); `reason` explains it |
+| `state` | `off` (IS-05 switched the sender off), `no_port` (no user port plays into the channel), `unsupported` (TalkToMe is too old), `waiting` (no feed with video), `refused` (403: not assigned or not allowed), `error`, `connecting` (no picture yet), `running`, `no_picture` (they stopped); `reason` explains it |
 | `enabled`, `flow_id`, `format` | The NMOS sender and its flow |
 | `feed_id`, `feed`, `feeds`, `wanted_feed_id` | The feed that is taken, all feeds with video, and the choice of the settings (0 = none) |
 | `codec`, `source`, `rotation`, `fps`, `local_port` | What comes in |
 | `delay_ms`, `decode_ms` | From the last packet of a picture to its MXL time; decoding, scaling and colours of one picture (means) |
 | `sync` | `active`, `limited`, `audio_delay_ms`, `video_delay_ms` (what one waits for the other), `error_ms` (sound minus picture; above 0 the sound is late) |
-| `pictures`, `pictures_late`, `pictures_skipped`, `frames_dropped`, `grains_picture`, `grains_black`, `grains_missed`, `packets`, `packets_lost`, `packets_recovered`, `packets_retransmitted`, `packets_malformed`, `keyframe_requests`, `decoder_errors` | Counters since the start |
+| `pictures`, `pictures_late`, `pictures_skipped`, `frames_dropped`, `overflows`, `grains_picture`, `grains_black`, `grains_missed`, `packets`, `packets_lost`, `packets_recovered`, `packets_retransmitted`, `packets_malformed`, `keyframe_requests`, `decoder_errors` | Counters since the start |
 
 A consumer in the status of the port has `sync_delay_ms`: how much later than necessary this talker plays.
 
@@ -470,9 +477,13 @@ stereo, with `MXL_HISTORY_DURATION` of history (200 ms). With 4 channels the own
 of shared memory. A return flow never changes its format, so no setting changes a flow id except
 `NMOS_SEED`.
 
-Each channel of `VIDEO_RETURN_CHANNELS` adds a `video/v210` flow: 5.5 MB per grain at 1080 lines, 2.5 MB at 720 lines,
-which makes 54 MB of shared memory at 1080p50 and 13 MB at 720p25 with 200 ms of history. `VIDEO_RETURN_FORMAT` is a
-part of its id.
+Each channel of `VIDEO_RETURN_CHANNELS` adds a `video/v210` flow: 5.5 MB per grain at 1080 lines, 2.5 MB at 720 lines. With
+200 ms of history that makes 55 MB of shared memory at 1080p50 (10 grains) and 13 MB at 720p25 (5 grains).
+`VIDEO_RETURN_FORMAT` is a part of its id.
+
+The pictures that wait for their time are in the normal memory of the process, each as big as a grain: 2 to 5 as a rule,
+and at most 30 when the lip sync makes the picture wait 400 ms at 60 pictures per second. That is up to 166 MB at 1080 lines
+and 75 MB at 720 lines per channel. They are only allocated when they are needed.
 
 Labels, for a channel with the label `L` (changing the label changes them, planned connections use
 them): sender `L TalkToMe return`, receivers `L to TalkToMe (audio)` and
@@ -497,9 +508,9 @@ the memory includes the shared memory of the flow:
 | Load, one channel | CPU | Memory | Shared memory |
 | --- | --- | --- | --- |
 | no feed video return | 1 % | 35 MB | 1 MB |
-| 1080p50, black | 3 % | 96 MB | 54 MB |
-| 1080p50 from a browser (VP8, 1280×720, 15 fps) | 16 % | 135 MB | 54 MB |
-| 1080p50 from a bridge (H.264, 1280×720, 25 fps) | 21 % | 147 MB | 54 MB |
+| 1080p50, black | 3 % | 96 MB | 55 MB |
+| 1080p50 from a browser (VP8, 1280×720, 15 fps) | 16 % | 135 MB | 55 MB |
+| 1080p50 from a bridge (H.264, 1280×720, 25 fps) | 21 % | 147 MB | 55 MB |
 | 720p25, black | 2 % | 50 MB | 13 MB |
 | 720p25 from a browser (VP8, 1280×720, 15 fps) | 8 % | 72 MB | 13 MB |
 | 720p25 from a bridge (H.264, 1280×720, 25 fps) | 12 % | 78 MB | 13 MB |

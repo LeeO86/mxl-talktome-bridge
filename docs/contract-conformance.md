@@ -102,7 +102,7 @@ Class: **gateway** (intercom to and from MXL), per production.
 | MF-NMOS-23 | met | accepted, the reader starts when the flow appears (`reopen.sh`) |
 | MF-NMOS-24 | met | `bridge.json`; `nmos_state.py` with SIGKILL |
 | MF-NMOS-25 | met | no client for other nodes |
-| MF-NMOS-26 | met | `nmos_state.py`: `master_enable` of a return sender stops and starts the writing; IS-05, IS-04, disk, status and metric are compared. The same for a feed video return in `feed_video_return.py` |
+| MF-NMOS-26 | met | `nmos_state.py`: `master_enable` of a return sender stops and starts the writing; IS-05, IS-04, disk, status and metric are compared. The same for a feed video return in `feed_video_return.py`; `feed_video_sync.py`: while it is off nothing is received, and the sound does not wait for it |
 | MF-NMOS-27 | met | answers within 5 s in all tests. Deviation: it is not measured under full load |
 
 ## 6 Network and ports
