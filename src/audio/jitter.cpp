@@ -36,8 +36,7 @@ float peakOf(std::deque<float>::const_iterator begin, std::deque<float>::const_i
 } // namespace
 
 JitterBuffer::JitterBuffer(int minMs, int maxMs)
-    : minSamples_(kSampleRate * minMs / 1000), maxSamples_(kSampleRate * maxMs / 1000), jitterTarget_(kSampleRate * minMs / 1000),
-      target_(kSampleRate * minMs / 1000)
+    : minSamples_(kSampleRate * minMs / 1000), maxSamples_(kSampleRate * maxMs / 1000), jitterTarget_(kSampleRate * minMs / 1000)
 {
     stats_.targetMs = minMs;
 }
@@ -93,13 +92,13 @@ void JitterBuffer::updateTarget(std::int64_t arrivalSamples, std::int64_t ts)
 
 void JitterBuffer::restart(std::int64_t newestTs)
 {
-    play_ = newestTs - target_;
+    play_ = newestTs - target();
     pcm_.clear();
     for (auto it = packets_.begin(); it != packets_.end();)
     {
         it = it->first < play_ ? packets_.erase(it) : std::next(it);
     }
-    depth_ = target_;
+    depth_ = target();
     concealedRun_ = kMaxConcealFrames; // no concealment before the first real packet
     started_ = true;
 }
@@ -270,18 +269,18 @@ bool JitterBuffer::pull(int frames, float gain, float* mix)
     }
 
     // The lip sync asks for a playout point: as a depth, never below what the network needs.
-    target_ = jitterTarget_;
+    syncExtra_ = 0;
     if (syncTo)
     {
-        double const asked = depth_ + static_cast<double>(play_ - *syncTo);
-        target_ = static_cast<int>(std::clamp(asked, static_cast<double>(jitterTarget_), static_cast<double>(jitterTarget_ + kMaxSyncSamples)));
-        if (auto const jump = std::llround(depth_ - target_); playedSamples_ < kFreshSamples && std::llabs(jump) > kSlipThreshold)
+        double const asked = depth_ + static_cast<double>(play_ - *syncTo) - jitterTarget_;
+        syncExtra_ = static_cast<int>(std::clamp(asked, 0.0, static_cast<double>(kMaxSyncSamples)));
+        if (auto const jump = std::llround(depth_ - target()); playedSamples_ < kFreshSamples && std::llabs(jump) > kSlipThreshold)
         {
             step(jump);
         }
     }
     playedSamples_ = std::min(playedSamples_ + frames, kFreshSamples);
-    stats_.syncDelayMs = (target_ - jitterTarget_) * 1000.0 / kSampleRate;
+    stats_.syncDelayMs = syncExtra_ * 1000.0 / kSampleRate;
 
     // Depth = audio held ahead of the playout point (decoded and still in packets). Only measured
     // while packets flow: at the end of a talk spurt the depth runs down on purpose.
@@ -290,7 +289,7 @@ bool JitterBuffer::pull(int frames, float gain, float* mix)
     {
         std::int64_t const ahead = newest_ + frameSamples_ - play_;
         depth_ += 0.02 * (static_cast<double>(ahead) - depth_);
-        if (ahead > target_ + kResyncSamples || ahead < jitterTarget_ - kResyncSamples)
+        if (ahead > target() + kResyncSamples || ahead < jitterTarget_ - kResyncSamples)
         {
             restart(newest_);
             ++stats_.resyncs;
@@ -300,7 +299,7 @@ bool JitterBuffer::pull(int frames, float gain, float* mix)
 
     // Drift: read one sample more (too deep) or less (too shallow) per 100.
     int slip = 0;
-    double const error = depth_ - target_;
+    double const error = depth_ - target();
     if (flowing && std::fabs(error) > (syncTo ? kSyncThreshold : kSlipThreshold))
     {
         slip = error > 0 ? std::max(1, frames / 100) : -std::max(1, frames / 100);

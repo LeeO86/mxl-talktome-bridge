@@ -92,8 +92,9 @@ private:
     int idleSamples_ = 0;
     // (arrival, transit) pairs of the last 10 s for the target.
     std::deque<std::pair<std::int64_t, std::int64_t>> transits_;
-    int jitterTarget_; // what the network needs
-    int target_;       // the same, or more for the lip sync
+    [[nodiscard]] int target() const { return jitterTarget_ + syncExtra_; }
+    int jitterTarget_;  // the depth that the network needs
+    int syncExtra_ = 0; // more depth for the lip sync; always 0 without one
     std::optional<std::int64_t> syncTo_;
     int playedSamples_ = 0; // since the start of the talker, up to kFreshSamples
     int targetCountdown_ = 0;

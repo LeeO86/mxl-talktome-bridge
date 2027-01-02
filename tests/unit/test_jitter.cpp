@@ -3,6 +3,8 @@
 
 #include <doctest/doctest.h>
 
+#include <opus.h>
+
 #include <cmath>
 #include <vector>
 
@@ -72,6 +74,33 @@ TEST_CASE("steady stream: audio comes out after the target delay, no loss")
     CHECK(jb.stats().late == 0);
     CHECK(jb.stats().targetMs >= 20);
     CHECK(jb.stats().targetMs <= 60);
+}
+
+TEST_CASE("long packets: the playout starts one packet deep, also after a pause")
+{
+    for (int const ms : {20, 40, 60})
+    {
+        int const frame = ms * 48;
+        std::vector<float> const pcm(static_cast<std::size_t>(frame * 2), 0.1F);
+        int error = 0;
+        auto* const encoder = opus_encoder_create(48000, 2, OPUS_APPLICATION_AUDIO, &error);
+        std::vector<std::uint8_t> packet(4000);
+        packet.resize(static_cast<std::size_t>(opus_encode_float(encoder, pcm.data(), frame, packet.data(), 4000)));
+        opus_encoder_destroy(encoder);
+        JitterBuffer jb;
+        std::vector<float> mix(960);
+        for (std::uint32_t const start : {0U, 480'000U})
+        {
+            jb.push(static_cast<std::uint16_t>(start / static_cast<std::uint32_t>(frame)), start, packet.data(), packet.size(), start);
+            jb.pull(480, 1.0F, mix.data());
+            CHECK(jb.stats().depthMs == doctest::Approx(ms).epsilon(0.05));
+            for (int i = 0; i < 100; ++i)
+            {
+                jb.pull(480, 1.0F, mix.data()); // 1 s without a packet
+            }
+            CHECK_FALSE(jb.stats().active);
+        }
+    }
 }
 
 TEST_CASE("a lost packet is concealed, the stream goes on")
