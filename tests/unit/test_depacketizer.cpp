@@ -228,6 +228,52 @@ TEST_CASE("a lost packet: waited for, asked for, then a new key frame is needed"
     }
 }
 
+TEST_CASE("the waits for several gaps do not add up")
+{
+    VideoDepacketizer d(VideoCodec::Vp8, 100);
+    Sender s;
+    std::vector<std::pair<std::int64_t, std::uint16_t>> missing;
+    std::uint64_t expected = 0;
+    // 200 packets per second, every tenth one is lost for good: 20 gaps per second.
+    for (std::int64_t ms = 0; ms < 5000; ms += 5)
+    {
+        auto const packet = s.frame(vp8Payloads(vp8Frame(ms % 500 == 0, 500), 1000))[0];
+        if (ms / 5 % 10 == 7)
+        {
+            missing.emplace_back(ms + 5, packet.header.sequence); // the next packet shows the gap
+        }
+        else
+        {
+            push(d, packet, ms);
+        }
+        d.poll(ms);
+        expected = static_cast<std::uint64_t>(std::count_if(missing.begin(), missing.end(), [&](auto const& m) { return ms - m.first >= 100; }));
+        CHECK(d.stats().lost == expected);
+        while (d.pop())
+        {
+        }
+    }
+    CHECK(expected > 90);
+}
+
+TEST_CASE("a gap waits from the time when it was first seen")
+{
+    VideoDepacketizer d(VideoCodec::Vp8, 100);
+    Sender s;
+    std::vector<Sender::Packet> p;
+    for (int i = 0; i < 6; ++i)
+    {
+        p.push_back(s.frame(vp8Payloads(vp8Frame(i == 0, 500), 1000))[0]);
+    }
+    push(d, p[0], 0);
+    push(d, p[5], 10); // 1 to 4 are missing since now
+    push(d, p[3], 60); // comes late and does not make 1 and 2 wait longer, nor 4
+    d.poll(109);
+    CHECK(d.stats().lost == 0);
+    d.poll(110);
+    CHECK(d.stats().lost == 3);
+}
+
 TEST_CASE("another numbering starts again without a wait")
 {
     VideoDepacketizer d(VideoCodec::Vp8);

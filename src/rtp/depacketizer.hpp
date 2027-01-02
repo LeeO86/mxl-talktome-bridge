@@ -40,8 +40,9 @@ struct DepacketizerStats
 // RTP packets of one video stream in, whole frames in order out: VP8 (RFC 7741) and H.264 (RFC 6184:
 // single NAL unit, STAP-A, FU-A). It parses data from the network: every length is checked.
 //
-// Packets are put in order by their sequence number. A missing one is waited for (`waitMs`, enough for a
-// packet that TalkToMe sends again); then it counts as lost. A frame with a lost packet is dropped, and so
+// Packets are put in order by their sequence number. A missing one is waited for (`waitMs` from the first
+// packet after it, enough for a packet that TalkToMe sends again); then it counts as lost. The waits of
+// several gaps run at the same time, so the delay never gets longer than one of them. A frame with a lost packet is dropped, and so
 // is every frame after it up to the next key frame, because they build on it: the caller shows the last
 // good picture and asks for a key frame while needKeyFrame() is true. So a broken picture is never shown.
 class VideoDepacketizer
@@ -70,6 +71,7 @@ private:
     {
         RtpHeader header;
         int rotation = -1;
+        std::int64_t atMs = 0;
         std::vector<std::uint8_t> payload;
     };
     void advance();
@@ -88,7 +90,7 @@ private:
     bool started_ = false;
     std::int64_t next_ = 0; // the next packet to consume
     std::map<std::int64_t, Packet> waiting_;
-    std::int64_t gapSinceMs_ = -1;
+    std::int64_t gapSinceMs_ = -1; // when the gap at next_ was first seen, -1 = not looked up
     struct Request
     {
         std::int64_t lastMs = 0;

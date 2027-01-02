@@ -72,7 +72,7 @@ void VideoDepacketizer::push(RtpHeader const& header, std::uint8_t const* payloa
         return;
     }
     bool const filled = !waiting_.empty() && sequence < std::prev(waiting_.end())->first;
-    if (!waiting_.emplace(sequence, Packet{header, rotation, std::vector<std::uint8_t>(payload, payload + size)}).second)
+    if (!waiting_.emplace(sequence, Packet{header, rotation, nowMs, std::vector<std::uint8_t>(payload, payload + size)}).second)
     {
         ++stats_.late;
         return;
@@ -102,7 +102,9 @@ void VideoDepacketizer::poll(std::int64_t nowMs)
     {
         if (gapSinceMs_ < 0)
         {
-            gapSinceMs_ = nowMs;
+            // The first packet that came after the missing one. It is not always the next in the order.
+            auto const first = std::min_element(waiting_.begin(), waiting_.end(), [](auto const& a, auto const& b) { return a.second.atMs < b.second.atMs; });
+            gapSinceMs_ = first->second.atMs;
         }
         if (nowMs - gapSinceMs_ < waitMs_ && waiting_.size() <= kMaxWaiting)
         {
@@ -113,7 +115,6 @@ void VideoDepacketizer::poll(std::int64_t nowMs)
         abandon();
         needKey_ = true;
         advance();
-        // The next gap was seen at the same time or later: it gets its own wait, which is at most too long.
     }
     requests_.erase(requests_.begin(), requests_.lower_bound(next_));
 }
