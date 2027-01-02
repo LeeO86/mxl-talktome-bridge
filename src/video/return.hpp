@@ -48,7 +48,7 @@ struct VideoReturnSource
 
 struct VideoReturnStats
 {
-    // no_port: no user port plays into this channel. unsupported: TalkToMe is too old. waiting: no feed with
+    // off: IS-05 switched the sender off. no_port: no user port plays into this channel. unsupported: TalkToMe is too old. waiting: no feed with
     // video. refused, error: see reason. connecting: a feed is there, no picture yet. running: pictures come.
     // no_picture: they stopped.
     std::string state = "no_port";
@@ -105,6 +105,10 @@ public:
     void setFlow(std::string const& label, std::string const& flowId, bool on);
     // The flow exists, or its sender is off (part of /readyz).
     [[nodiscard]] bool flowReady() const;
+    // The flow is written. While it is not, nobody gets a picture: the port takes none from TalkToMe, and
+    // the sound does not wait for one.
+    [[nodiscard]] bool writing() const;
+    [[nodiscard]] bool enabled() const; // the sender is on
 
     // The TalkToMe port `port` wants to feed this channel. False when another port does.
     bool claim(std::string const& port);

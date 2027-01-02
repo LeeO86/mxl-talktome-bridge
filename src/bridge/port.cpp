@@ -1103,7 +1103,15 @@ void Port::evaluateVideoReturn()
                 next = p;
             }
         }
-        if (!videoReturnSupported_)
+        if (!into->writing())
+        {
+            // Nobody gets a picture: take none, and do not let the sound wait for it.
+            state = into->enabled() ? "error" : "off";
+            reason = into->enabled() ? "the MXL flow is not there (yet)" : "the NMOS sender is switched off";
+            currentWanted = false;
+            next.reset();
+        }
+        else if (!videoReturnSupported_)
         {
             state = "unsupported";
             reason = "this TalkToMe does not give feed video to bridges: it is too old";

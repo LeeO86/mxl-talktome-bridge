@@ -82,6 +82,7 @@ struct VideoReturn::Impl
     bool on = true;
     std::uint64_t flowChange = 0;
     bool missing = true; // on, and not there (yet)
+    bool open = false;   // the flow is there and is written
 
     // The port and the source (mu).
     std::string port;
@@ -211,6 +212,18 @@ bool VideoReturn::flowReady() const
     return !impl_->missing;
 }
 
+bool VideoReturn::writing() const
+{
+    std::lock_guard const lock(impl_->mu);
+    return impl_->open;
+}
+
+bool VideoReturn::enabled() const
+{
+    std::lock_guard const lock(impl_->mu);
+    return impl_->on;
+}
+
 bool VideoReturn::claim(std::string const& port)
 {
     std::lock_guard const lock(impl_->mu);
@@ -277,8 +290,8 @@ void VideoReturn::disconnect()
         }
         impl_->source.reset();
         ++impl_->sourceNumber;
+        impl_->sync->resetVideo(); // under the lock: the receive thread cannot bring the old source back
     }
-    impl_->sync->resetVideo();
     impl_->cv.notify_all();
 }
 
@@ -364,6 +377,11 @@ void VideoReturn::Impl::writeLoop()
         if (writer && (!wanted || writing != id))
         {
             writer.reset(); // takes the flow from the disk
+            shown.reset();
+            std::lock_guard const lock(mu);
+            open = false;
+            queue.clear(); // old pictures when the sender comes back
+            spare.clear();
         }
         if (!wanted && !cleaned && !id.empty())
         {
@@ -382,6 +400,7 @@ void VideoReturn::Impl::writeLoop()
             grain = grainIndexNow(format.rate) + 1;
             std::lock_guard const lock(mu);
             missing = on && !writer;
+            open = writer != nullptr;
         }
         if (!writer)
         {
@@ -799,29 +818,31 @@ void VideoReturn::Impl::receiveFrom(VideoReturnSource& from, std::uint64_t numbe
                     picture->source = number;
                     auto const ready = taiNs();
                     arrivals.add(ready, ready - picture->mediaNs + half + kMargin);
-                    auto const plays = sync->video(ready, *arrivals.need(), clock.offset());
+                    auto const need = *arrivals.need();
+                    std::lock_guard const lock(mu);
+                    if (sourceNumber != number)
+                    {
+                        break; // not this source any more
+                    }
+                    auto const plays = sync->video(ready, need, clock.offset());
                     auto const delay = picture->mediaNs + plays - arrived;
                     meanDelayNs += (delay - meanDelayNs) / (meanDelayNs == 0 ? 1 : 16);
                     meanWorkNs += (ready - arrived - meanWorkNs) / (meanWorkNs == 0 ? 1 : 16);
                     ++windowPictures;
-                    std::lock_guard const lock(mu);
-                    if (sourceNumber == number)
+                    // Pictures of the source before this one are not due any more.
+                    while (!queue.empty() && (queue.front()->source != number || queue.size() >= kMaxQueue))
                     {
-                        // Pictures of the source before this one are not due any more.
-                        while (!queue.empty() && (queue.front()->source != number || queue.size() >= kMaxQueue))
-                        {
-                            giveBack(std::move(queue.front()));
-                            queue.pop_front();
-                        }
-                        playoutNs = plays;
-                        stats.late += picture->mediaNs + plays + half < ready ? 1 : 0;
-                        ++stats.pictures;
-                        stats.source = std::to_string(decoder.width()) + "x" + std::to_string(decoder.height());
-                        stats.rotation = frame->rotation;
-                        stats.delayMs = static_cast<double>(meanDelayNs) / 1e6;
-                        stats.decodeMs = static_cast<double>(meanWorkNs) / 1e6;
-                        queue.push_back(std::move(picture));
+                        giveBack(std::move(queue.front()));
+                        queue.pop_front();
                     }
+                    playoutNs = plays;
+                    stats.late += picture->mediaNs + plays + half < ready ? 1 : 0;
+                    ++stats.pictures;
+                    stats.source = std::to_string(decoder.width()) + "x" + std::to_string(decoder.height());
+                    stats.rotation = frame->rotation;
+                    stats.delayMs = static_cast<double>(meanDelayNs) / 1e6;
+                    stats.decodeMs = static_cast<double>(meanWorkNs) / 1e6;
+                    queue.push_back(std::move(picture));
                 }
                 else
                 {
